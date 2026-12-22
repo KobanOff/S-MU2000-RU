@@ -1,0 +1,115 @@
+{
+	// Кнопки верхней панели (toolbar.h)
+	"bar_list": "Список",
+	"bar_editor": "Редактор",
+	"bar_shapes": "Тембры",
+	"bar_fx": "Эффекты",
+	"bar_master": "Мастер",
+
+	// Всплывающие меню (menu.h). menu_in_* также называет порты в отчёте запуска (app.h).
+	"menu_in_a": "MIDI IN A (партии 1-16)",
+	"menu_in_b": "MIDI IN B (партии 17-32)",
+	"menu_in_c": "MIDI IN C (партии 33-48)",
+	"menu_in_d": "MIDI IN D (партии 49-64)",
+	"menu_in_e": "MIDI IN E (многотембровая плата расширения)",
+	"menu_unused": "Не используется",
+	"menu_no_devices": "(Нет устройств)",
+	"menu_ain_title": "A/D INPUT (звук для сэмплирования)",
+	"menu_no_ain": "(Нет устройств записи)",
+	"menu_audio_title": "Устройство вывода звука",
+	"menu_audio_default": "По умолчанию в системе",
+	"menu_no_audio": "(Нет устройств воспроизведения)",
+	"menu_bt_title": "Bluetooth и сетевой MIDI",
+	"menu_bt_connect": "Подключить Bluetooth MIDI...",
+	"menu_bt_advertise": "Сделать устройство видимым...",
+	"menu_net_midi": "Сетевой MIDI",
+	"menu_roms_title": "Файлы ROM",
+	"menu_roms_install": "Установить файлы ROM...",
+	"menu_out_mu": "MIDI OUT (выход с MU2000)",
+	"menu_thru_a": "MIDI THRU A (дублирует вход A)",
+	"menu_thru_b": "MIDI THRU B (дублирует вход B)",
+	"menu_open_list": "Открыть список партий",
+	"menu_open_editor": "Открыть редактор",
+	"menu_plug_a_to_e": "Направлять MIDI IN A на порт E (16-частная плата)",
+	"menu_native_fx": "Эффекты на C++ (низкая нагрузка; отличается от оригинала)",
+	"menu_native_engine": "Воспроизведение без прошивки (быстро; но с отличиями)",
+	"menu_factory": "Сброс к заводским настройкам...",
+	"menu_restart": "Перезапустить MU (выключить и включить)",
+	"menu_card_new": "Создать новый образ SmartMedia",
+	"menu_card_open": "Вставить образ SmartMedia...",
+	"menu_card_folder": "Использовать папку как карту SmartMedia...",
+	"menu_card_eject": "Извлечь карту SmartMedia",
+
+	// %s: файл в слоте
+	"menu_card_eject_fmt": "Извлечь карту SmartMedia (%s)",
+	"menu_play_file": "Воспроизвести MIDI-файл...",
+	"menu_stop": "Стоп",
+
+	// %s: воспроизводимая композиция
+	"menu_stop_fmt": "Стоп (%s)",
+	"menu_fold34": "Объединить порты 3+4 с портами A и B (только для DIN)",
+	"menu_drop34": "Отбросить порты 3+4 (только для DIN)",
+	"menu_thin_bends": "Облегчить тяжёлый MIDI: прореживать Pitch Bend, отбрасывать дисплей Roland (не как в оригинале)",
+	"player_reset": "Сбрасывать композиции без начального Reset",
+	"player_reset_tip": "Отправлять XG System On перед воспроизведением и перемоткой, если в файле\nнет сброса GM, GM2, GS или XG перед первой нотой.",
+	"menu_out_title": "Выход звука",
+	"menu_out_digital": "Цифровой (S/PDIF; сохраняет постоянную составляющую DPCM)",
+	"menu_out_analog": "Аналоговый (LINE OUT/PHONES; отсекает постоянную составляющую)",
+
+	// Файловые диалоги, подтверждения и сообщения об ошибках
+	"dlg_card_open": "Вставить образ SmartMedia",
+	"dlg_card_folder": "Выберите папку для эмуляции SmartMedia",
+	"dlg_card_folder_skipped": "Эти файлы не попали на карту: их имена не соответствуют правилу 8.3 (до 8 символов, точка и 3 символа расширения, без пробелов).",
+	"dlg_card_save": "Куда сохранить новый образ SmartMedia",
+	"dlg_midi_open": "Выберите MIDI-файл для воспроизведения",
+	"dlg_sysex_desc": "SysEx",
+	"dlg_smartmedia_desc": "Образ SmartMedia",
+	"dlg_all_files": "Все файлы",
+	"dlg_midi_desc": "MIDI-файлы",
+
+	// может содержать \n
+	"dlg_factory_text": "Сбросить MU2000 к заводским настройкам и перезапустить.\nНастройки Utility и сохранённые параметры громкости/тембров будут удалены.",
+	"dlg_factory_ok": "Сбросить",
+
+	// %s: что не удалось открыть
+	"dlg_cannot_fmt": "Не удалось открыть: %s",
+	"dlg_window_fail": "Не удалось открыть окно",
+	"dlg_editor_fail": "Не удалось открыть окно редактора",
+	"dlg_metal_fail": "Не удалось использовать Metal",
+
+	// 0x%08lx: код HRESULT
+	"dlg_d3d_fail_fmt": "Не удалось инициализировать Direct3D 11 (0x%08lx)",
+	"dlg_card_create_fail": "Не удалось создать образ SmartMedia",
+
+	// может содержать \n
+	"dlg_fresh_card": "Вставлен новый образ SmartMedia.\nОн уже отформатирован (как после UTIL → CARD → Format) и сразу готов к записи.",
+	"dlg_roms_needed": "Для работы S-MU2000 требуются файлы ROM, извлечённые из вашего MU2000.\nИнструкция по извлечению: https://github.com файлы будут готовы, выберите папку с mu2000_flash.bin и папкой dump. Путь запомнится, и GUI с плагинами будут находить их автоматически.",
+	"dlg_roms_bad_fmt": "В папке %s не хватает файлов (отсутствует: %s).\nВыберите папку, содержащую mu2000_flash.bin и папку dump.",
+	"dlg_roms_installed": "Файлы ROM успешно установлены.",
+	"dlg_roms_pick": "Выбрать папку с ROM...",
+	"dlg_roms_quit": "Выход",
+	"dlg_roms_ok_cancel": "ОК: выбрать папку.  Отмена: выход.",
+	"dlg_cancel": "Отмена",
+
+	// Сообщения при работе с файлами .syx в окне Мастер
+	// %zu
+	"note_exported_fmt": "Экспортировано (%zu байт)",
+	"note_export_fail": "Ошибка экспорта",
+	"note_imported": "Импортировано",
+	"note_import_fail": "Не удалось импортировать",
+	"note_kept_fmt": "Скопировано в %s (Файлы: На iPhone > S-MU2000)",
+
+	// %zu
+	"note_sysex_busy_fmt": "Загрузка (%zu сообщений SysEx)",
+	"note_sysex_idle": "SysEx не найдено",
+	"dlg_dls_desc": "Звуковой банк DLS",
+
+	// Окно сэмплирования (sampling_editor.cpp) и кнопки панели инструментов
+	"bar_sampling": "Сэмплирование",
+	"bar_player": "Плеер",
+	"bar_board": "Платы",
+	"dlg_wav_desc": "Аудио WAV или SysEx",
+	"dlg_card_or_m2a_desc": "Образ SmartMedia или файл M2A",
+	// Кнопка окна клавиатуры (toolbar.h)
+	"bar_keyboard": "Клавиатура"
+}
