@@ -1,31 +1,29 @@
-# Rolling "continuous" binaries (see doc/release-builds.md).
+# Регулярные сборки «continuous» (см. doc/release-builds.md).
 #
-# Publishes ONE prerelease on tag `continuous`, overwritten on a schedule
-# (every 10h) + manual dispatch. Per-push validation stays in build.yml;
-# this workflow only publishes. AUv3 is excluded (needs baked ROMs).
-# Linux ships a tarball (bin/ + plugins/) plus a gui AppImage.
+# Публикует ОДИН предварительный релиз с тегом `continuous`, перезаписываемый по расписанию
+# (каждые 10 часов) или при запуске вручную. Проверка каждого коммита остаётся в build.yml;
+# этот рабочий процесс только собирает и публикует пакеты. AUv3 исключён (требуются вшитые ROM).
+# Для Linux собирается архив (bin/ + plugins/) и AppImage с графическим интерфейсом.
 #
-# Guards:
-# - `freshness` skips scheduled runs when main hasn't moved since the last
-#   continuous build (manual dispatches always build).
-# - every pkg job runs `make test` first; `publish` needs all three, so a
-#   broken main never overwrites the downloads.
-# - a job that never got a runner (macOS queue) is re-run by
-#   release-retry.yml; real failures are not.
-# - `publish` force-moves the `continuous` tag to the built commit BEFORE
-#   uploading: softprops/action-gh-release replaces assets in place but does
-#   not move the tag itself (see src/github.ts: update path calls
-#   repos.updateRelease, which leaves refs/tags/continuous where it was, so
-#   the auto-generated "Source code" archives would stay stale).
-# - third-party actions are pinned to commit SHAs (not floating majors) and
-#   appimagetool to a fixed release (1.9.1), so upstream changes can't
-#   silently end up in our binaries.
+# Защитные механизмы:
+# - `freshness` пропускает плановые запуски, если ветка main не обновлялась с момента последней
+#   сборки continuous (ручной запуск выполняется всегда).
+# - Каждое задание упаковки сначала запускает `make test`; `publish` требует успеха всех трёх,
+#   поэтому сломанная ветка main никогда не перезапишет готовые архивы.
+# - Задание, не дождавшееся раннера (очередь macOS), перезапускается через release-retry.yml;
+#   реальные ошибки сборки не перезапускаются.
+# - `publish` принудительно передвигает тег `continuous` на собранный коммит ПЕРЕД загрузкой
+#   файлов: softprops/action-gh-release заменяет вложения на месте, но не двигает сам тег
+#   (см. src/github.ts: вызов repos.updateRelease оставляет refs/tags/continuous на старом месте,
+#   из-за чего автогенерируемые архивы «Source code» устаревали бы).
+# - Сторонние экшены зафиксированы по хешу коммита SHA (а не по плавающим мажорным тегам), а
+#   appimagetool — на конкретном релизе (1.9.1), чтобы внешние изменения не попали в бинарники.
 
 name: continuous-release
 
 on:
   schedule:
-    # Off the hour: GitHub delays or drops many top-of-the-hour schedules.
+    # Не в начале часа: GitHub часто задерживает или отбрасывает задачи, назначенные ровно на :00.
     - cron: "41 0,10,20 * * *"
   workflow_dispatch:
 
@@ -37,8 +35,8 @@ permissions:
   contents: write
 
 jobs:
-  # Skip scheduled runs with nothing new: if refs/tags/continuous already
-  # points at the commit being built, there is nothing to publish.
+  # Пропускаем плановый запуск, если нет изменений: если refs/tags/continuous уже указывает
+  # на текущий коммит, публиковать нечего.
   freshness:
     runs-on: ubuntu-latest
     outputs:
@@ -48,18 +46,17 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "build=true" >> "$GITHUB_OUTPUT"
-            echo "manual dispatch: always build"
+            echo "ручной запуск: выполняем сборку в любом случае"
             exit 0
           fi
-          TAG_SHA="$(git ls-remote "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" refs/tags/continuous | grep -v '\^{}' | head -1 | awk '{print $1}')"
-          echo "continuous tag: ${TAG_SHA:-<none>}, this run: ${{ github.sha }}"
+          TAG_SHA="$(git ls-remote "https://x-access-token:${{ github.token }}@https://github.com{{ github.repository }}.git" refs/tags/continuous | grep -v '\^{}' | head -1 | awk '{print $1}')"
+          echo "тег continuous: ${TAG_SHA:-<отсутствует>}, текущий запуск: ${{ github.sha }}"
           if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" = "${{ github.sha }}" ]; then
             echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "main unchanged since last continuous build: skipping"
+            echo "ветка main не менялась с последней сборки continuous: пропускаем"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
-
   pkg-windows:
     needs: freshness
     if: needs.freshness.outputs.build == 'true'
@@ -74,10 +71,11 @@ jobs:
           msystem: mingw64
           update: true
           install: mingw-w64-x86_64-toolchain mingw-w64-x86_64-make mingw-w64-x86_64-python make
+      - run: python3 tools/locale_tool.py gen
       - run: make -j$(nproc) all
       - run: make test
       - run: bash scripts/package-windows.sh build dist-windows
-      # 配る物そのものが Windows に読み込めるか（build.yml と同じ検査。#241・#246）
+      # Проверка, что собранные файлы реально загружаются в Windows (та же проверка, что в build.yml; #241, #246)
       - name: Packaged plug-ins load
         run: |
           python3 tools/check_pe_relocs.py dist-windows/plugins/S-MU2000.dll dist-windows/plugins/S-MU2000.clap \
@@ -95,9 +93,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 pinned
+      - run: python3 tools/locale_tool.py gen
       - run: make -j$(sysctl -n hw.ncpu) UNIVERSAL=1 all
       - run: make UNIVERSAL=1 clap
-      # UNIVERSAL=1 builds into build-universal/, so test and package that
+      # UNIVERSAL=1 собирает в build-universal/, поэтому тестируем и упаковываем именно оттуда
       - run: make UNIVERSAL=1 test
       - run: bash scripts/package-macos.sh build-universal dist-macos
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 pinned
@@ -120,17 +119,18 @@ jobs:
           libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev
           libdbus-1-dev libibus-1.0-dev libudev-dev
           file patchelf zsync
-      # Full SDL3 (video backends ON): the build.yml dummy-only SDL3 would
-      # ship a gui that shows nothing, so release builds its own.
+      # Полная сборка SDL3 (видеобэкенды ВКЛ): в build.yml используется заглушка dummy-only,
+      # с которой графический интерфейс ничего не покажет, поэтому релиз собирает свой SDL3.
       - name: Cache SDL3 (release, full backends)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4 pinned
         with:
           path: ~/sdl3-release
           key: sdl3-3.4.16-ubuntu24-full
+      - run: python3 tools/locale_tool.py gen
       - name: Build SDL3 (release)
         run: |
-          test -f ~/sdl3-release/lib/libSDL3.so -o -f ~/sdl3-release/lib/x86_64-linux-gnu/libSDL3.so && exit 0
-          git clone --depth 1 --branch release-3.4.16 https://github.com/libsdl-org/SDL /tmp/SDL
+          test -f ~/sdl3-release/lib/libSDL3.so -o -f ~/sdl3/lib/x86_64-linux-gnu/libSDL3.so && exit 0
+          git clone --depth 1 --branch release-3.4.16 https://github.com /libsdl-org/SDL /tmp/SDL
           cmake -S /tmp/SDL -B /tmp/SDL/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=$HOME/sdl3-release \
             -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
@@ -150,15 +150,15 @@ jobs:
         run: |
           export PKG_CONFIG_PATH="$HOME/sdl3-release/lib/pkgconfig:$HOME/sdl3-release/lib/x86_64-linux-gnu/pkgconfig"
           export LD_LIBRARY_PATH="$HOME/sdl3-release/lib:$HOME/sdl3-release/lib/x86_64-linux-gnu"
-          # Bundle the release SDL3 alongside the ldd-collected libs.
+          # Упаковываем релизную библиотеку SDL3 рядом с библиотеками, собранными через ldd.
           for d in "$HOME/sdl3-release/lib" "$HOME/sdl3-release/lib/x86_64-linux-gnu"; do
             [ -f "$d/libSDL3.so" ] && cp -fL "$d"/libSDL3.so* dist-linux.AppDir/usr/lib/ || true
           done
-          # Same rpath as the libraries the staging script bundled (it ran before this copy)
+          # Тот же rpath, что и у библиотек, собранных скриптом упаковки (он запускался до этого копирования)
           for f in dist-linux.AppDir/usr/lib/libSDL3.so*; do patchelf --force-rpath --set-rpath '$ORIGIN' "$f" || true; done
-          # Pinned packager (1.9.1): the `continuous` appimagetool build moves
-          # under us (it has even shipped a `broken-zsyncmake` tag), and a
-          # silent packager change must never end up in our binaries.
+          # Фиксированный упаковщик (1.9.1): сборка `continuous` у appimagetool постоянно меняется
+          # (однажды в ней даже попал тег `broken-zsyncmake`), а скрытые изменения упаковщика
+          # не должны попадать в наши бинарные файлы.
           curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
           VERSION="$(git rev-parse --short HEAD)" APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool dist-linux.AppDir S-MU2000-x86_64.AppImage
@@ -170,7 +170,6 @@ jobs:
         with:
           name: linux-appimage
           path: S-MU2000-x86_64.AppImage
-
   publish:
     needs: [freshness, pkg-windows, pkg-macos, pkg-linux]
     if: needs.freshness.outputs.build == 'true'
@@ -183,9 +182,9 @@ jobs:
         with:
           path: artifacts
       - name: Move continuous tag to this commit
-        # The release action replaces assets in place but never moves
-        # refs/tags/continuous, so without this the tag and the auto-generated
-        # "Source code" archives would stay stuck on the very first build.
+        # Экшен релиза заменяет файлы на месте, но не передвигает сам тег refs/tags/continuous,
+        # поэтому без этого шага тег и автогенерируемые архивы «Source code» навсегда остались бы
+        # привязаны к самой первой сборке.
         run: |
           git tag -f continuous "${{ github.sha }}"
           git push -f origin refs/tags/continuous
@@ -193,28 +192,28 @@ jobs:
           SHA="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           MANUAL_URL="${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md"
-          echo "artifact tree:"; find artifacts -maxdepth 3 | sort
+          echo "дерево артефактов:"; find artifacts -maxdepth 3 | sort
           for d in artifacts/dist-windows artifacts/dist-macos artifacts/dist-linux; do
             cat > "$d/README-release.txt" <<EOF
-          S-MU2000 continuous build $SHA ($DATE)
-          Unofficial project, not affiliated with Yamaha.
+          S-MU2000 непрерывная сборка $SHA ($DATE)
+          Неофициальный проект, не связанный с Yamaha.
 
-          WARNING: unsigned, work-in-progress snapshot. It may be broken;
-          it is rebuilt from main about every 10 hours whether or not anyone
-          has looked at it. For something stable, wait for a versioned release.
+          ВНИМАНИЕ: неподписанная тестовая сборка в разработке. Может работать нестабильно;
+          пересобирается из ветки main примерно каждые 10 часов независимо от проверки.
+          Если нужна стабильная версия, дождитесь номерного релиза.
 
-          ROMs are NOT included and never will be. Extract them from your own
-          MU2000 and point the app at the folder (argv, roms.txt, or
-          S_MU2000_ROMS). Step by step: $MANUAL_URL ("Preparing the ROMs").
+          ROM-файлы НЕ включены в архив и никогда не будут включены. Извлеките их из
+          собственного MU2000 и укажите программе путь к папке (через аргумент запуска,
+          файл roms.txt или переменную S_MU2000_ROMS). Пошагово: $MANUAL_URL («Preparing the ROMs»).
 
-          Windows: unzip and run bin/gui.exe. No MSYS2 needed (statically linked).
-          macOS: NOT signed or notarized, so Gatekeeper will warn or refuse to
-            open it on first run:
-              xattr -dr com.apple.quarantine <file-or-bundle>
-            then right-click -> Open. VST3 -> ~/Library/Audio/Plug-Ins/VST3,
+          Windows: распакуйте архив и запустите bin/gui.exe. MSYS2 не требуется (статическая линковка).
+          macOS: сборка НЕ подписана и не нотаризована, поэтому при первом запуске Gatekeeper
+            выдаст предупреждение или запретит открытие:
+              xattr -dr com.apple.quarantine <файл-или-пакет>
+            затем нажмите правой кнопкой мыши -> Открыть. VST3 -> ~/Library/Audio/Plug-Ins/VST3,
             AU -> ~/Library/Audio/Plug-Ins/Components.
-          Linux: chmod +x S-MU2000-x86_64.AppImage for the gui; the tarball has
-            bin/ (render/live/...) + plugins/ (VST3/CLAP) for DAW/CLI use.
+          Linux: выполните chmod +x S-MU2000-x86_64.AppImage для запуска GUI; в архиве tar.gz
+            находятся bin/ (render/live/...) и plugins/ (VST3/CLAP) для DAW и командной строки.
           EOF
           done
           (cd artifacts/dist-windows && zip -r ../../S-MU2000-windows-x64.zip .)
@@ -231,14 +230,14 @@ jobs:
           prerelease: true
           make_latest: true
           body: |
-            Rolling build from `main` (about every 10h, skipped when main hasn't moved).
+            Регулярная сборка из ветки `main` (примерно каждые 10 часов; пропускается, если изменений не было).
 
-            **Unsigned, work-in-progress snapshot — expect breakage.** macOS builds are
-            not signed or notarized, so Gatekeeper will warn (see `README-release.txt`
-            inside each archive for the `xattr` workaround).
+            **Неподписанная тестовая сборка — возможны ошибки.** Сборка для macOS не подписана
+            и не нотаризована, поэтому Gatekeeper выдаст предупреждение (способ обхода через `xattr`
+            описан в `README-release.txt` внутри каждого архива).
 
-            **ROMs are never included.** You need your own MU2000 dumps; instructions:
-            [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (or `README-release.txt`).
+            **ROM-файлы в архив не входят.** Вам понадобятся дампы с собственного MU2000; инструкция:
+            [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
           files: |
             S-MU2000-windows-x64.zip
             S-MU2000-macos-universal.zip
