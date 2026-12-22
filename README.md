@@ -1,6 +1,6 @@
 # S-MU2000
 
-### [English version (оригинал)](https://github.com/tarboh/S-MU2000/blob/main/README.md) · [日本語版](README.ja.md)
+### [English version](https://github.com/tarboh/S-MU2000/blob/main/README.md) · [日本語版](README.ja.md)
 
 
 Программный тон-генератор, смоделированный на основе аппаратного синтезатора Yamaha MU2000 и предназначенный для использования в качестве плагина внутри DAW.
