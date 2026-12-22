@@ -1,4 +1,4 @@
-# S-MU2000
+# S-MU2000-RU
 
 ### [English version](https://github.com/tarboh/S-MU2000/blob/main/README.md) · [日本語版](README.ja.md)
 
