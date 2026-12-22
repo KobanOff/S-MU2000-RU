@@ -446,3 +446,201 @@ static std::vector<std::string> cjk_fontconfig_sans()
 #if !defined(_WIN32) && !defined(__APPLE__)
 inline bool cjk_primary_covers_japanese = true;
 #endif
+inline void cjk_offers(bool bold, std::vector<face_offer> &out)
+{
+#if !defined(_WIN32) && !defined(__APPLE__)
+	cjk_primary_covers_japanese = true;
+#endif
+	for (const char *family : cjk_families)
+		for (std::string &path : cjk_fontconfig_match(family, bold))
+			out.push_back({ std::move(path), {}, true });
+	for (std::string &path : cjk_fontconfig_any())
+		out.push_back({ std::move(path), {}, true });
+	for (std::string &path : cjk_fontconfig_sans())
+		out.push_back({ std::move(path), {}, false });
+}
+
+#endif
+
+// ---- загрузка первого подходящего шрифта ------------------------------------
+
+static bool cjk_read_file(const std::string &path, std::vector<unsigned char> &data)
+{
+	FILE *f = std::fopen(path.c_str(), "rb");
+	if (!f)
+		return false;
+	unsigned char buf[65536];
+	size_t n;
+	while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+		data.insert(data.end(), buf, buf + n);
+	std::fclose(f);
+	return !data.empty();
+}
+
+// Проверка, сможет ли растеризатор ImGui прочитать этот шрифт.
+static bool cjk_readable(const face_bytes &got)
+{
+#if !defined(_WIN32) && !defined(__APPLE__)
+	return ui::font_parses(got.data.data(), got.data.size(), got.face);
+#else
+	(void)got;
+	return true;
+#endif
+}
+
+static bool cjk_offer_bytes(const face_offer &offer, face_bytes &out)
+{
+	if (offer.fetch)
+		out = offer.fetch();
+	else if (!cjk_read_file(offer.path, out.data))
+		return false;
+	return !out.data.empty();
+}
+
+// Загружает первый подходящий шрифт в память один раз на весь процесс.
+inline const void *cjk_face_data(bool bold, size_t &bytes, int &face, float &em)
+{
+	static bool walked[2] = { false, false };
+	static face_bytes kept[2];
+	const int slot = bold ? 1 : 0;
+	if (!walked[slot]) {
+		walked[slot] = true;
+		std::vector<face_offer> offers;
+		cjk_offers(bold, offers);
+		for (face_offer &offer : offers) {
+			face_bytes got;
+			if (cjk_offer_bytes(offer, got) && cjk_readable(got)) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+				if (!bold)
+					cjk_primary_covers_japanese = offer.japanese;
+#endif
+				kept[slot] = std::move(got);
+				break;
+			}
+		}
+	}
+	bytes = kept[slot].data.size();
+	face = kept[slot].face;
+	em = kept[slot].em;
+	return kept[slot].data.empty() ? nullptr : kept[slot].data.data();
+}
+
+inline const void *cjk_font_data(size_t &bytes, int &face, float &em)
+{
+	return cjk_face_data(false, bytes, face, em);
+}
+
+// То же самое для жирного (Bold) начертания.
+inline const void *cjk_bold_font_data(size_t &bytes, int &face, float &em)
+{
+	return cjk_face_data(true, bytes, face, em);
+}
+// Коэффициент масштабирования высоты глифов относительно em.
+inline float cjk_face_em(bool bold)
+{
+	size_t bytes = 0;
+	int face = 0;
+	float em = 1.0f;
+	cjk_face_data(bold, bytes, face, em);
+	return em;
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+inline const void *cjk_japanese_only_data(size_t &bytes, int &face, float &em)
+{
+	static bool walked = false;
+	static face_bytes kept;
+	if (!walked) {
+		walked = true;
+		for (const std::string &path : cjk_fontconfig_japanese()) {
+			face_offer o;
+			o.path = path;
+			face_bytes got;
+			if (cjk_offer_bytes(o, got) && cjk_readable(got)) {
+				kept = std::move(got);
+				break;
+			}
+		}
+	}
+	bytes = kept.data.size();
+	face = kept.face;
+	em = kept.em;
+	return kept.data.empty() ? nullptr : kept.data.data();
+}
+#endif
+
+// Добавляет шрифт в атлас ImGui с нужным диапазоном символов (японский, кириллица или латиница).
+inline ImFont *add_cjk_font(ImFontAtlas *atlas, float px = 16.0f, bool bold = false)
+{
+	size_t bytes = 0;
+	int face = 0;
+	float em = 1.0f;
+	const void *data = bold ? cjk_bold_font_data(bytes, face, em) : cjk_font_data(bytes, face, em);
+	if (!data && bold) {
+		size_t regular = 0;
+		data = cjk_font_data(regular, face, em);
+		bytes = regular;
+	}
+	if (data) {
+		ImFontConfig cfg;
+		cfg.FontDataOwnedByAtlas = false;
+		cfg.FontNo = face;
+		cfg.GlyphRanges = (ui::get_lang() == ui::lang::ja) ? atlas->GetGlyphRangesJapanese()
+		                : (ui::get_lang() == ui::lang::ru) ? atlas->GetGlyphRangesCyrillic()
+		                                                   : cjk_english_ranges;
+		if (ImFont *font = atlas->AddFontFromMemoryTTF(
+		        const_cast<void *>(data), int(bytes), px, &cfg))
+			return font;
+	}
+	return atlas->AddFontDefault();
+}
+
+// Основной шрифт пользовательского интерфейса (кнопки и окна редактора).
+inline ImFont *add_cjk_ui_font(ImFontAtlas *atlas, float px = 16.0f, bool bold = false)
+{
+	ImFont *primary = add_cjk_font(atlas, px, bold);
+	if (!primary)
+		return primary;
+#if !defined(_WIN32) && !defined(__APPLE__)
+	if (cjk_primary_covers_japanese)
+		return primary;
+	size_t bytes = 0;
+	int face = 0;
+	float em = 1.0f;
+	const void *extra = cjk_japanese_only_data(bytes, face, em);
+	if (!extra)
+		return primary;
+	ImFontConfig cfg;
+	cfg.FontDataOwnedByAtlas = false;
+	cfg.FontNo = face;
+	cfg.MergeMode = true;
+	cfg.GlyphRanges = ui::show_english() ? cjk_fullwidth_ranges : atlas->GetGlyphRangesJapanese();
+	atlas->AddFontFromMemoryTTF(const_cast<void *>(extra), int(bytes), px, &cfg);
+#endif
+	return primary;
+}
+
+// Вызывается перед NewFrame для дозагрузки японских глифов при переключении языка.
+inline void ensure_cjk_ui_fonts(ImFontAtlas *atlas)
+{
+	if (ui::get_lang() != ui::lang::ja) return;
+	std::vector<ImFontConfig> pending;
+	for (const auto &source : atlas->Sources) {
+		if (source.GlyphRanges != cjk_fullwidth_ranges && source.GlyphRanges != cjk_english_ranges) continue;
+		bool merged = false;
+		for (const auto &other : atlas->Sources)
+			merged |= other.DstFont == source.DstFont && other.GlyphRanges == atlas->GetGlyphRangesJapanese();
+		if (!merged) pending.push_back(source);
+	}
+	for (const auto &source : pending) {
+		ImFontConfig cfg;
+		cfg.FontDataOwnedByAtlas = false;
+		cfg.FontNo = source.FontNo;
+		cfg.MergeMode = true;
+		cfg.DstFont = source.DstFont;
+		cfg.GlyphRanges = atlas->GetGlyphRangesJapanese();
+		atlas->AddFontFromMemoryTTF(source.FontData, source.FontDataSize, source.SizePixels, &cfg);
+	}
+}
+
+#endif // S_MU2000_UI_FONT_FILE_H
