@@ -1,4 +1,5 @@
 [
-	{"code": "ja", "name": "日本語"},
-	{"code": "en", "name": "English"}
+  {"code": "ru", "name": "Русский"},
+  {"code": "en", "name": "English"},
+  {"code": "ja", "name": "日本語"}
 ]
