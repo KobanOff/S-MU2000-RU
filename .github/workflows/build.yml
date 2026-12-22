@@ -1,10 +1,10 @@
-# Build every target on every platform, on each commit.
+# Сборка всех целей на всех платформах при каждом коммите.
 #
-# ROMs are local-only and never committed, so the audio tests skip
-# themselves here (run_tests.py says so out loud); what CI does check on
-# every commit is: full compilation with -Wformat-security clean, the
-# localization tables (tools/check_texts.py, no ROM needed), and whatever
-# ROM-free test steps exist. Anything needing ROMs stays local.
+# ROM-файлы хранятся только локально и никогда не добавляются в репозиторий,
+# поэтому аудиотесты здесь пропускаются (run_tests.py сообщает об этом явно);
+# CI при каждом коммите проверяет: полную компиляцию без предупреждений -Wformat-security,
+# таблицы локализации (tools/check_texts.py, ROM не требуется) и все тесты,
+# не требующие ROM. Всё, для чего нужны ROM, остаётся локально.
 
 name: build
 
@@ -15,13 +15,13 @@ on: [push, pull_request]
 
 jobs:
   macos:
-    # macOS needs nothing beyond Xcode: SDL is Linux-only, CoreAudio and
-    # friends ship with the OS. auv3/clap are not in `all`, so they build
-    # explicitly (AUV3_ROMS=none: no ROMs in the bundle; running anything
-    # still needs them, like everywhere else).
+    # На macOS не нужно ничего сверх Xcode: SDL используется только в Linux, CoreAudio и остальные
+    # фреймворки входят в состав ОС. Цели auv3/clap не входят в `all`, поэтому собираются
+    # явно (AUV3_ROMS=none: без ROM в бандле; для запуска они всё равно потребуются, как и везде).
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - run: python3 tools/locale_tool.py gen
       - run: make -j$(sysctl -n hw.ncpu) all
       - run: make auv3 AUV3_ROMS=none clap
       - run: make -j2 ios-standalone IOS_SDK_NAME=iphonesimulator IOS_ROMS=
@@ -41,21 +41,22 @@ jobs:
           sudo apt-get update -qq &&
           sudo apt-get install -y -qq build-essential pkg-config cmake ninja-build git
           libasound2-dev libfontconfig-dev libcairo2-dev
-      # No libsdl3-dev on Ubuntu 24.04: build the documented release
-      # (doc/porting-linux-gui.md) from source, video/audio backends
-      # off except what headless --selftest needs (dummy + software).
+      # В Ubuntu 24.04 нет пакета libsdl3-dev: собираем задокументированный релиз
+      # (doc/porting-linux-gui.md) из исходников, отключив видео/аудио бэкенды,
+      # кроме необходимых для автономного --selftest (dummy + software).
       - name: Cache SDL3
         uses: actions/cache@v4
         with:
           path: ~/sdl3
           key: sdl3-3.4.16-ubuntu24
+      - run: python3 tools/locale_tool.py gen
       - run: make check-audio-output
       - run: make check-audio-input
       - run: make check-fx
       - name: Build SDL3
         run: |
           test -f ~/sdl3/lib/libSDL3.so -o -f ~/sdl3/lib/x86_64-linux-gnu/libSDL3.so && exit 0
-          git clone --depth 1 --branch release-3.4.16 https://github.com/libsdl-org/SDL /tmp/SDL
+          git clone --depth 1 --branch release-3.4.16 https://github.com libsdl-org/SDL /tmp/SDL
           cmake -S /tmp/SDL -B /tmp/SDL/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=$HOME/sdl3 \
             -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
@@ -77,7 +78,7 @@ jobs:
           export PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig:$HOME/sdl3/lib/x86_64-linux-gnu/pkgconfig"
           export LD_LIBRARY_PATH="$HOME/sdl3/lib:$HOME/sdl3/lib/x86_64-linux-gnu"
           SDL_VIDEODRIVER=dummy make test
-      # Linux hosts skip a VST3 that does not export these (issue #247)
+      # Хосты в Linux пропускают VST3, если не экспортированы эти символы (задача #247)
       - run: |
           so=build-linux/S-MU2000.vst3/Contents/x86_64-linux/S-MU2000.so
           for f in GetPluginFactory ModuleEntry ModuleExit; do
@@ -85,8 +86,8 @@ jobs:
           done
 
   windows:
-    # The owner's own setup (MSYS2 mingw64): native build, texts, and the
-    # ROM-free test steps, exactly as verified locally before merging.
+    # Собственная конфигурация автора (MSYS2 mingw64): нативная сборка, проверка текстов
+    # и этапы тестов без ROM — точно так же, как проверяется локально перед слиянием.
     runs-on: windows-latest
     defaults:
       run:
@@ -98,12 +99,13 @@ jobs:
           msystem: mingw64
           update: true
           install: mingw-w64-x86_64-toolchain mingw-w64-x86_64-make mingw-w64-x86_64-python make
+      - run: python3 tools/locale_tool.py gen
       - run: make check-audio-output
       - run: make check-audio-input
       - run: make check-fx
       - run: make -j$(nproc) all
-      # プラグインが Windows に読み込めるか。ビルドが通っても、読み込みの時点で断られる DLL が
-      # できることがある（2026-10、crt を r495 に戻した組み合わせ。#241・#246）
+      # Проверка загрузки плагинов в Windows: даже если сборка прошла успешно, может получиться
+      # DLL, которая отклоняется на этапе загрузки (2026-10, связка при откате crt на r495; #241, #246)
       - name: Plug-ins load (no 32-bit pseudo relocations, VST3/CLAP probes)
         run: |
           python3 tools/check_pe_relocs.py build/S-MU2000.dll build/S-MU2000.clap \
@@ -116,12 +118,11 @@ jobs:
       - run: make test
 
   windows-cmake-msvc:
-    # CMake with MSVC, on both -A profiles. Everything above compiles with
-    # MinGW only, and MinGW is forgiving about exactly the things MSVC is not:
-    # headers its windows.h pulls in where a lean one does not, __builtin_*
-    # where <bit> belongs. This job is what catches those, so it builds every
-    # target of CMakeLists.txt -- the core, the tools, gui/live and all three
-    # plug-ins. verify.exe needs no ROMs, like the other ROM-free steps.
+    # CMake с компилятором MSVC для обоих профилей -A. Всё выше собирается только через MinGW,
+    # а MinGW прощает именно то, чего не прощает MSVC: заголовки, которые его windows.h тянет
+    # туда, где облегчённый заголовок этого не делает, или __builtin_* там, где нужен <bit>.
+    # Эта задача отлавливает такие ошибки, собирая все цели CMakeLists.txt — ядро, утилиты,
+    # gui/live и все три плагина. verify.exe не требует ROM, как и остальные тесты без ROM.
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -129,21 +130,23 @@ jobs:
         platform: [x64, Win32]
     steps:
       - uses: actions/checkout@v7
-      # cmake and cl.exe both come with the runner image's Visual Studio.
+      - run: python tools/locale_tool.py gen
+      # cmake и cl.exe уже предустановлены в образе раннера вместе с Visual Studio.
       - run: cmake -S . -B build-msvc-${{ matrix.platform }} -A ${{ matrix.platform }}
       - run: cmake --build build-msvc-${{ matrix.platform }} --config Release --parallel
       - run: .\build-msvc-${{ matrix.platform }}\bin\${{ matrix.platform }}\Release\verify.exe
 
   readme:
-    # **README は英語が表**（README.md）で、日本語が README.ja.md。
-    # 片方だけ直すと、もう片方が静かに古くなる。**止めはしないが知らせる**
-    # （英語のつづり直しのような、片方で足りる変更も普通にあるため）。
+    # Основным является README на английском (README.md), а на японском — README.ja.md.
+    # Если править только один из них, второй незаметно устареет. Сборку не останавливаем,
+    # но выводим предупреждение (так как обычные правки вроде исправления опечаток в одном
+    # файле вполне естественны).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: README の両言語が揃っているか
+      - name: Проверка синхронности двух языковых версий README
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)
@@ -155,17 +158,16 @@ jobs:
           en=$(printf '%s\n' "$changed" | grep -cx 'README.md' || true)
           ja=$(printf '%s\n' "$changed" | grep -cx 'README.ja.md' || true)
           if [ "$en" != "$ja" ]; then
-            echo "::warning::README.md（英語）と README.ja.md（日本語）の片方だけが変わっています。もう片方も要りませんか"
+            echo "::warning::Изменён только один из файлов README.md (английский) и README.ja.md (японский). Возможно, нужно обновить и второй?"
             printf '%s\n' "$changed" | grep '^README' || true
           else
-            echo "README はそろっています"
+            echo "Файлы README синхронизированы"
           fi
 
   windows-32bit:
-    # 32 bit (MSYS2 mingw32). It has its own arm of the MEG JIT and its own
-    # linker flags, and it is the path that broke unnoticed in #48 because
-    # only x86-64 gets compiled on the maintainer's machine. Build only:
-    # the audio tests need ROMs, which never enter the repo.
+    # 32-битная сборка (MSYS2 mingw32). У неё своя ветвь MEG JIT и свои флаги компоновщика;
+    # именно этот путь незаметно сломался в #48, так как на машине мейнтейнера собирается
+    # только x86-64. Только сборка: для аудиотестов нужны ROM, которые в репозиторий не попадают.
     runs-on: windows-latest
     defaults:
       run:
@@ -176,6 +178,7 @@ jobs:
         with:
           msystem: mingw32
           update: true
-          # mingw-w64-i686-make は MSYS2 の 32bit の配布から外された（2026-10-25）。使うのは MSYS の make
+          # Пакет mingw-w64-i686-make был удалён из дистрибутива MSYS2 32bit (2026-10-25). Используем make из MSYS.
           install: mingw-w64-i686-toolchain mingw-w64-i686-python make
+      - run: python3 tools/locale_tool.py gen
       - run: make -j$(nproc) all
