@@ -1,110 +1,71 @@
-# Translating S-MU2000
+# Перевод S-MU2000
 
-The texts of the windows, menus and tooltips live in this folder, one folder per
-language:
+Тексты окон, меню и всплывающих подсказок хранятся в этой папке, по одной подпапке на каждый язык:
 
-```
-locale/
-  languages.json        the languages, in the order the program lists them
-  en/                   English   (complete; every other language falls back to it)
-  ja/                   Japanese  (complete)
-  <your language>/      panel.json, menus.json, editor.json, voice.json, boards.json,
-                        master.json, list.json, player.json, sampling.json
-```
+    locale/
+      languages.json        список языков в том порядке, в котором они отображаются в программе
+      ru/                   русский (полный; добавлен в этом форке)
+      en/                   английский (полный; используется по умолчанию для отсутствующих строк)
+      ja/                   японский (полный)
+      <код языка>/          panel.json, menus.json, editor.json, voice.json, boards.json,
+                            master.json, list.json, player.json, sampling.json, settings.json
 
-Each file is a list of `"key": "text"` pairs. You translate the text on the
-right and leave the key on the left alone:
+Каждый файл представляет собой список пар `"ключ": "текст"`. Переводите текст справа, оставляя ключ слева без изменений:
 
-```jsonc
-{
-	// Bottom strip tabs (panel.cpp)
-	"tab_panel": "Panel",
-	"tab_editor": "Editor",
-```
+    {
+    	// Вкладки нижней полосы (panel.cpp)
+    	"tab_panel": "Панель",
+    	"tab_editor": "Редактор",
 
-Lines starting with `//` are notes: they say where a text appears or what its
-placeholders mean. You can add your own.
+Строки, начинающиеся с `//`, — это комментарии: они поясняют, где отображается текст или что означают подстановки. Вы можете добавлять свои заметки.
 
-## Trying a translation without building anything
+## Проверка перевода без сборки программы
 
-You do not need a compiler to see your texts in the program.
+Для проверки ваших текстов в программе компилятор не требуется.
 
-1. Download S-MU2000 and start it once.
-2. Open its settings folder:
+1. Скачайте S-MU2000 и запустите программу один раз.
+2. Откройте её папку настроек:
    - Windows: `%LOCALAPPDATA%\S-MU2000`
    - macOS: `~/Library/Application Support/S-MU2000`
    - Linux: `~/.local/share/S-MU2000`
-3. Make a folder `locale` in it, and inside that a folder `en`.
-4. Copy the `.json` files from `locale/en/` of this repository into it.
-5. Change some texts, save, and start S-MU2000 again (in English: `--lang en`,
-   or pick English in the program). Your texts are shown instead of the built-in ones.
+3. Создайте внутри неё папку `locale`, а внутри неё — папку `ru` (или `en`).
+4. Скопируйте `.json`-файлы из папки `locale/ru/` этого репозитория в созданную папку.
+5. Измените нужные тексты, сохраните и снова запустите S-MU2000 (на русском языке: `--lang ru` или выберите «Русский» в настройках программы). Вместо встроенных строк отобразятся ваши тексты.
 
-The files in the settings folder are laid over a language the program already
-has, which is why the steps above borrow `en` for a language that is not in the
-program yet. Once your language has been added (below) its own folder name works too.
+Файлы в папке настроек накладываются поверх языка, уже встроенного в программу. Если в файле допущена ошибка, программа сообщит об этом в консоль (stderr) и продолжит работу со встроенным текстом (например, при неизвестном ключе, нечитаемой строке или изменённых спецификаторах подстановки).
 
-If something is wrong with a file the program says so on its console (stderr)
-and carries on with the built-in text: a key it does not know, a line it cannot
-read, or a text whose placeholders were changed.
+## Правила перевода
 
-## The rules
+- **Сохраняйте спецификаторы подстановки.** Программа сама подставляет значения вместо `%d`, `%s`, `%.2f` и им подобных. В переводе они должны идти в том же порядке и типе (`%d of %s` нельзя превращать в `%s of %d`). `%%` означает обычный знак процента. Ошибка здесь приведёт к сбою программы, поэтому и сборка, и сама программа отклоняют такие строки.
+- `\n` — это перенос строки; сохраняйте его там, где он есть, если только вашему тексту не требуется другое разбиение. Двойные кавычки внутри текста экранируйте как `\"`.
+- Ключи, заканчивающиеся на `_fmt`, содержат подстановки. Ключи с окончанием `_tip` или `_hint` — это всплывающие подсказки, где первая строка служит заголовком.
+- Файлы сохраняются в кодировке UTF-8. Подойдёт любой текстовый редактор, включая стандартный Блокнот.
+- **Перевод может быть частичным.** Удалите ключи (или целые файлы), которые ещё не переведены: эти строки будут отображаться на английском. Не оставляйте английский текст в переводимых файлах, чтобы было ясно, что уже готово.
+- Оригинальные надписи на корпусе самого MU2000 остаются без изменений: кнопки (`PLAY`, `EDIT`, `UTIL`), названия тембров, типы эффектов (`HALL 1`), названия параметров в таблицах XG, а также всё, что выводится на ЖК-дисплей.
 
-- **Keep the placeholders.** `%d`, `%s`, `%.2f` and friends are filled in by the
-  program. A translation must have the same ones in the same order (`%d of %s`
-  cannot become `%s of %d`). `%%` is a literal percent sign. Getting this wrong
-  would crash the program, so both the build and the program refuse such a text.
-- `\n` is a line break; keep the ones that are there unless your text needs a
-  different split. Write a double quote as `\"`.
-- Keys ending in `_fmt` are the ones with placeholders. Keys ending in `_tip` or
-  `_hint` are tooltips, where the first line is a heading.
-- The files are UTF-8. Any text editor will do; Notepad is fine.
-- **A translation can be partial.** Delete the keys (or whole files) you have not
-  translated: those texts show in English. Do not leave English text in your
-  files for things you have not looked at, or nobody can tell what is done.
-- Names printed on the MU2000 itself stay as they are: the buttons (`PLAY`,
-  `EDIT`, `UTIL`), voice names, effect type names (`HALL 1`), parameter names in
-  the XG tables. So does what the LCD shows.
 
-## Adding a language
+## Добавление нового языка
 
-1. Pick the code: the two-letter language code, lowercase (`pl`, `de`, `fr`;
-   `pt_br` if a region is needed).
-2. If you have Python: `python tools/locale_tool.py new pl "Polski"` makes
-   `locale/pl/` with every text in English and adds the language to
-   `languages.json`. Without Python: copy `locale/en/` to `locale/pl/` and add
-   `{"code": "pl", "name": "Polski"}` to `languages.json` by hand.
-3. Translate. Delete what you leave for later.
-4. Open a pull request with your `locale/pl/` folder and the `languages.json`
-   change. If you can, run `python tools/locale_tool.py gen` first and include
-   the files it writes under `src/ui/`; if you cannot, say so and a maintainer
-   will do it.
+1. Выберите код: двухбуквенный код языка в нижнем регистре (`ru`, `pl`, `de`, `fr`; при необходимости региона — `pt_br`).
+2. Если установлен Python: команда `python tools/locale_tool.py new ru "Русский"` создаст папку `locale/ru/` с английскими текстами и добавит язык в `languages.json`. Без Python: скопируйте папку `locale/en/` в `locale/ru/` и вручную добавьте `{"code": "ru", "name": "Русский"}` в `languages.json`.
+3. Переведите строки. Удалите то, что оставляете на потом.
+4. Откройте Pull Request с вашей папкой `locale/ru/` и изменением в `languages.json`. Если возможно, предварительно выполните `python tools/locale_tool.py gen` и включите сгенерированные файлы из `src/ui/` в коммит.
 
-Updating an existing language is the same without step 1 and 2.
+Обновление существующего языка выполняется аналогично, без шагов 1 и 2.
 
-## What is not here yet
+## Что ещё не вынесено сюда
 
-Three kinds of text are still inside the source code and show in English (or
-Japanese) whatever language is chosen. They are being moved here bit by bit:
+Три категории текстов пока находятся прямо в исходном коде и отображаются на английском (или японском) независимо от выбранного языка. Они постепенно переносятся сюда:
 
-- the long explanations in the hint bar of the list and voice windows
-  (`HELP` in `src/ui/xg_ui.cpp`, the effect descriptions in `src/ui/fx_help.cpp`)
-- what the command-line tools print on the console
-- a few window titles
+- длинные пояснения в строке подсказок в окнах списка и тембров (`HELP` в `src/ui/xg_ui.cpp`, описания эффектов в `src/ui/fx_help.cpp`)
+- консольный вывод утилит командной строки
+- несколько заголовков окон
 
-## For developers
+## Для разработчиков
 
-`tools/locale_tool.py gen` turns these folders into the tables the program is
-built with (`src/ui/texts_<code>.h`, `lang_list.inc`, `texts_tables.inc`,
-`texts_fields.inc`). Those generated files are committed, so building does not
-need Python, and `tools/check_texts.py` (run by `make test` and CI) fails when
-they are not what `locale/` produces.
+Скрипт `tools/locale_tool.py gen` преобразует эти папки в таблицы C++, с которыми компилируется программа (`src/ui/texts_<code>.h`, `lang_list.inc`, `texts_tables.inc`, `texts_fields.inc`). Сгенерированные файлы хранятся в репозитории, поэтому для самой сборки Python не требуется, а проверка `tools/check_texts.py` (запускаемая при `make test` и в CI) выдаёт ошибку, если они не совпадают с содержимым `locale/`.
 
-A new text is three things: a member in `struct ui_texts` (`src/ui/texts.h`,
-with a comment saying where it shows, which becomes the note in every language's
-file), its line in `locale/en` and `locale/ja`, and `gen`. In the code it is
-`UI_TEXT(key, "the English text")`; the checker keeps that English copy equal to
-`locale/en`.
+Добавление новой строки интерфейса состоит из трёх шагов: поле в `struct ui_texts` (`src/ui/texts.h` с комментарием о месте отображения, который попадает в файлы всех языков), строка в `locale/ru`, `locale/en` и `locale/ja`, а также запуск `gen`. В коде используется макрос `UI_TEXT(key, "the English text")`; скрипт проверки следит, чтобы английский текст в коде совпадал с `locale/en`.
 
-If a branch edited `src/ui/texts_en.h` / `texts_ja.h` directly (older pull
-requests do), `python tools/locale_tool.py export` writes those edits back into
-`locale/`.
+Если в ветке напрямую редактировались `src/ui/texts_en.h` / `texts_ja.h` (как в ранних Pull Request), команда `python tools/locale_tool.py export` перенесёт эти правки обратно в `locale/`.
+
