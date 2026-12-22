@@ -9,7 +9,7 @@
 #include "ui/texts.h"
 
 #include "imgui.h"
-#include "imgui_internal.h"   // SetKeyOwner（棒が矢印キーをもらう）
+#include "imgui_internal.h"   // SetKeyOwner (ползунок перехватывает клавиши со стрелками)
 
 #include <algorithm>
 #include <atomic>
@@ -30,7 +30,7 @@ namespace xgui {
 
 namespace {
 
-// General MIDI の楽器名（規格の名前）。XG のバンク 0 はこの並び
+// Названия инструментов General MIDI (стандартные имена). Банк 0 в XG использует этот же порядок
 const char *const GM_NAMES[128] = {
 	"Acoustic Grand Piano", "Bright Acoustic Piano", "Electric Grand Piano", "Honky-tonk Piano",
 	"Electric Piano 1", "Electric Piano 2", "Harpsichord", "Clavi",
@@ -61,13 +61,12 @@ const char *const GM_GROUPS[16] = {
 	"Piano", "Chromatic Percussion", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass",
 	"Reed", "Pipe", "Synth Lead", "Synth Pad", "Synth Effects", "Ethnic", "Percussive", "Sound Effects",
 };
-
-} // namespace
+} // конец безымянного пространства имён
 
 
 namespace {
-// 1 度読めたら差し替えない（プロセスが終わるまで持つ）。プラグインを 2 つ同時に起動すると、
-// 2 つの起動のスレッドから同時に来るので、鍵をかけて 1 度だけ作る（#233）
+// Если прочитано один раз, не заменяем до завершения процесса. При одновременном запуске
+// двух экземпляров плагина потоки обращаются сюда одновременно, поэтому защищаем мьютексом (#233)
 std::atomic<const xg::voice_rom *> g_voices{ nullptr };
 std::mutex g_voices_mutex;
 }
@@ -75,12 +74,12 @@ std::mutex g_voices_mutex;
 void set_voice_rom(std::shared_ptr<const std::vector<u8>> rom)
 {
 	if (rom)
-		xg::set_fx_type_rom(*rom);                // エフェクトの種類の表も同じ ROM から
+		xg::set_fx_type_rom(*rom);                // Таблица типов эффектов берётся из того же ROM
 	std::lock_guard<std::mutex> lock(g_voices_mutex);
 	if (g_voices.load(std::memory_order_acquire))
 		return;
 	auto v = std::make_unique<xg::voice_rom>(std::move(rom));
-	if (v->ok())                               // 版が違えば持たない。GM の名前で出す
+	if (v->ok())                               // Если версия не совпадает, не сохраняем; будут показаны имена GM
 		g_voices.store(v.release(), std::memory_order_release);
 }
 
@@ -93,7 +92,7 @@ const xg_snapshot *g_current_ram = nullptr;
 namespace {
 bool g_hint_bar = false;
 std::string g_hint;
-std::vector<std::string> g_values;               // begin_values から集めている点の字
+std::vector<std::string> g_values;               // Подписи точек, собираемые начиная с begin_values
 bool g_collect = false;
 }
 
@@ -119,7 +118,7 @@ void shape_value(const char *text)
 	if (!g_collect)
 		return;
 	std::string line;
-	for (const char *c = text;; c++) {          // 2 行の字は 2 行に分ける
+	for (const char *c = text;; c++) {          // Двухстрочный текст разбиваем на две отдельные строки
 		if (*c == '\n' || !*c) {
 			if (!line.empty())
 				g_values.push_back(line);
@@ -131,7 +130,6 @@ void shape_value(const char *text)
 		}
 	}
 }
-
 void hint(const char *fmt, ...)
 {
 	char buf[1024];
@@ -145,21 +143,21 @@ void hint(const char *fmt, ...)
 		ImGui::SetItemTooltip("%s", buf);
 }
 
-// ---- マウスで動かしている間の送信の間引き
+// ---- Прореживание отправки сообщений во время перетаскивания мышью
 namespace {
 struct drag_msg { std::string key; std::vector<u8> bytes; };
-std::vector<drag_msg> g_drag;                       // 送っていない分（番地ごとに最新だけ）
+std::vector<drag_msg> g_drag;                       // Неотправленные сообщения (только последнее для каждого адреса)
 std::chrono::steady_clock::time_point g_drag_sent;
-constexpr auto DRAG_EVERY = std::chrono::milliseconds(60);   // 画面は 30 コマ／秒。2 コマに 1 回くらい
+constexpr auto DRAG_EVERY = std::chrono::milliseconds(60);   // Частота экрана 30 кадров/с — отправка примерно раз в 2 кадра
 
-// 同じ行き先かを見分ける印。パラメータチェンジは番地まで、CC は番号まで
+// Ключ для определения одного и того же адресата. Для Parameter Change — до адреса, для CC — до номера контроллера
 std::string drag_key(const std::vector<u8> &b)
 {
 	size_t n = b.size();
 	if (!b.empty() && b[0] == 0xf0)
-		n = std::min<size_t>(n, 7);             // F0 43 1n 4C 上 中 下
+		n = std::min<size_t>(n, 7);             // F0 43 1n 4C старший средний младший
 	else if (!b.empty() && (b[0] & 0xf0) == 0xb0)
-		n = std::min<size_t>(n, 2);             // Bn 番号
+		n = std::min<size_t>(n, 2);             // Bn номер
 	return std::string(b.begin(), b.begin() + std::ptrdiff_t(n));
 }
 
@@ -170,7 +168,7 @@ void drag_send_now(bridge &br)
 	g_drag.clear();
 	g_drag_sent = std::chrono::steady_clock::now();
 }
-} // namespace
+} // конец безымянного пространства имён
 
 void drag_send(bridge &br, std::vector<u8> bytes)
 {
@@ -189,17 +187,16 @@ void drag_flush(bridge &br)
 {
 	if (g_drag.empty())
 		return;
-	// ボタンを離したらすぐ。押している間は間を空けて
+	// При отпускании кнопки — отправлять сразу, при удержании — с интервалом
 	if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || std::chrono::steady_clock::now() - g_drag_sent >= DRAG_EVERY)
 		drag_send_now(br);
 }
-
 void set_current_ram(const xg_snapshot *ram) { g_current_ram = ram; }
 const xg_snapshot *current_ram() { return g_current_ram; }
 
-// Effect family names live in xg/fx_types.h (data); the display words live
-// here, matched by the Japanese name. An unknown one (the xg side grew)
-// shows as-is instead of a wrong label.
+// Названия семейств эффектов находятся в xg/fx_types.h (данные); отображаемые
+// подписи сопоставляются здесь по японскому имени. Неизвестное семейство
+// (если список со стороны xg расширится) выводится как есть вместо ошибочной метки.
 const char *fx_category_label(const char *ja_name)
 {
 	const ui_texts &t = texts();
@@ -222,7 +219,7 @@ const char *fx_category_label(const char *ja_name)
 bool fx_type_menu(const std::vector<xg::fx_type> &types, int current, int &chosen)
 {
 	bool picked = false;
-	// 印を置くぶん、名前の前を空白で空ける
+	// Оставляем отступ пробелами перед названием под иконку
 	const float fs = ImGui::GetFontSize();
 	const int pad = int(std::ceil(fs * 1.35f / std::max(1.0f, ImGui::CalcTextSize(" ").x)));
 	auto with_icon = [&](int msb, const char *label, auto &&submit) {
@@ -249,7 +246,7 @@ bool fx_type_menu(const std::vector<xg::fx_type> &types, int current, int &chose
 				ImGui::SetTooltip("%s\n%s", t.name, h);
 	};
 	auto category_of = [](u8 msb) -> int { return fx_category_of(msb); };
-	// 系統（MSB）ごとに、表の順で
+	// По семействам (MSB) в порядке таблицы
 	auto family = [&](u8 msb) {
 		std::vector<const xg::fx_type *> list;
 		for (const xg::fx_type &t : types)
@@ -289,7 +286,7 @@ bool fx_type_menu(const std::vector<xg::fx_type> &types, int current, int &chose
 		return !seen.empty();
 	};
 
-	// NO EFFECT と THRU は分類の外
+	// NO EFFECT и THRU находятся вне категорий
 	for (const xg::fx_type &t : types)
 		if (t.msb == 0 || t.msb == 0x40)
 			item(t, false);
@@ -362,9 +359,9 @@ void request_board_window() { g_board_window_request = true; }
 bool take_board_window_request() { const bool r = g_board_window_request; g_board_window_request = false; return r; }
 bool take_master_request() { const bool r = g_master_request; g_master_request = false; return r; }
 
-// ---- ドラムセットアップ
-// RAM の 23 個と XG の番地の対応は、firmware に 1 つずつ書かせて割り出した
-// （xgtest --drumprobe。0-15 が 00-0F、あと 20・21・24・25・50・60・61）
+// ---- Настройка ударных (Drum Setup)
+// Соответствие 23 параметров в RAM и адресов XG определено путём поочерёдной записи через прошивку
+// (xgtest --drumprobe: 0–15 соответствуют 00–0F, далее идут 20, 21, 24, 25, 50, 60 и 61)
 namespace {
 constexpr drum_param DRUM_PARAMS[XG_DRUM_PARAMS] = {
 	{ 0x00, "Pitch",  0, 127, dshow::signed64 }, { 0x01, "Fine",   0, 127, dshow::signed64 },
@@ -381,7 +378,7 @@ constexpr drum_param DRUM_PARAMS[XG_DRUM_PARAMS] = {
 	{ 0x61, "VelCut", 0x30, 0x50, dshow::vel },
 };
 
-// 書いたばかりの値（組・鍵・番号ごとに最後の 1 つ）
+// Только что записанные значения (последнее для каждой комбинации установки, клавиши и номера)
 struct drum_pending { int set, key, idx, value; double at; };
 std::vector<drum_pending> g_drum_pending;
 
@@ -432,8 +429,8 @@ std::string drum_key_text(int key)
 	return buf;
 }
 
-// **GM の打楽器の並び**（鍵 35-81）。キットで実際の音は違うので目安。
-// ROM のドラムの記録から名前を引く道はまだ解けていない（voices.h の drum_record）
+// Стандартная карта ударных GM (клавиши 35–81). В конкретных наборах звуки могут отличаться, поэтому названия приведены для ориентира.
+// Способ извлечения имён инструментов из записей ударных в ROM пока не найден (см. drum_record в voices.h)
 const char *gm_drum_name(int key)
 {
 	static const char *const GM[47] = {
@@ -456,7 +453,7 @@ bool kit_of(xg::model &m, int part, int &msb, int &prog)
 	int lsb = 0;
 	if (!m.get(P("part.bank_msb"), part, msb) || !m.get(P("part.bank_lsb"), part, lsb) || !m.get(P("part.program"), part, prog))
 		return false;
-	msb = shown_bank_msb(part, m, msb);      // GS のドラム（issue #52）
+	msb = shown_bank_msb(part, m, msb);      // Ударные GS (задача #52)
 	return shown_kit(part, m, msb);
 }
 }
@@ -514,13 +511,13 @@ void drum_write(bridge &br, int set, int key, int idx, int value, bool drag)
 		*it = { set, key, idx, value, now };
 	else
 		g_drum_pending.push_back({ set, key, idx, value, now });
-	// 古いものは捨てる
+	// Удаляем устаревшие записи
 	g_drum_pending.erase(std::remove_if(g_drum_pending.begin(), g_drum_pending.end(),
 	                                    [&](const drum_pending &e) { return now - e.at > 1.0; }),
 	                     g_drum_pending.end());
 }
 
-// ---- 外の MIDI 出力へ送る
+// ---- Отправка на внешний MIDI-выход
 namespace {
 out_hooks g_out;
 bool g_out_set = false;
@@ -558,7 +555,6 @@ void out_hover_param(const xg::param &p, int part)
 	g_hover.p = &p;
 	g_hover.part = part;
 }
-
 void out_hover_drum(int set, int key, int idx)
 {
 	g_hover = out_target{};
@@ -618,8 +614,8 @@ void out_port_combo(bool ctrl_click)
 	const std::string cur = g_out.chosen ? g_out.chosen() : std::string();
 	const char *panel = UI_TEXT(ps_out_panel, "Panel ports");
 	ImGui::AlignTextToFramePadding();
-	// 名前だけ「送り先」だと、つまみを動かした変更もここへ行くように読める（issue #149）。
-	// Ctrl＋右クリックでしか使わない窓では、そう書く
+	// Если написать просто «Отправить в», может показаться, что обычное вращение ручек тоже идёт сюда (задача #149).
+	// В окнах, где отправка работает только по Ctrl+ПКМ, пишем об этом прямо.
 	ImGui::TextDisabled("%s", ctrl_click ? UI_TEXT(ps_out_label_ctrl, "Ctrl+right-click sends to") : UI_TEXT(ps_out_label, "Send to"));
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(fs * 10.0f);
@@ -669,7 +665,7 @@ void out_end_frame(xg::model &m, const xg_snapshot &ram, bridge &br)
 		return;
 	std::vector<std::vector<u8>> msgs;
 	std::string what;
-	int port = 0;                          // SysEx はパート番号を含むので口 A で送る
+	int port = 0;                          // SysEx содержит номер партии, поэтому отправляем через порт A
 	auto add_param = [&](const xg::param &p, int part) {
 		int v = 0;
 		if (!m.get(p, part, v))
@@ -739,7 +735,7 @@ void out_end_frame(xg::model &m, const xg_snapshot &ram, bridge &br)
 	}
 	case out_kind::program: {
 		const int part = g_hover.part;
-		const int slot = ram.parts[part][0x04];              // 受信の口 × 16 + ch
+		const int slot = ram.parts[part][0x04];              // Порт приёма × 16 + ch
 		int msb = 0, lsb = 0, prog = 0;
 		if (slot > 63 || !m.get(P("part.bank_msb"), part, msb) || !m.get(P("part.bank_lsb"), part, lsb) ||
 		    !m.get(P("part.program"), part, prog)) {
@@ -786,10 +782,10 @@ bool g_file_dialogs = false;
 file_ask g_file_ask = file_ask::none;
 std::vector<u8> g_file_out, g_file_in;
 bool g_file_in_ready = false;
-// 頼みと読んだ中身が .syx か WAV か。窓ごとに取り違えないように（マスターの窓とサンプリングの窓）
+// Является ли запрос и прочитанный файл форматом .syx или WAV. Чтобы не перепутать между окнами (Мастер и Сэмплирование)
 bool g_file_ask_wav = false, g_file_in_wav = false;
-int g_file_ask_wav_who = 0, g_file_in_wav_who = 0;       // WAV を頼んだのは誰か（0 = サンプリングの窓）
-// カードの画像（サンプリングの窓の「カード」）。中身は読まず、選ばれた場所だけを返す
+int g_file_ask_wav_who = 0, g_file_in_wav_who = 0;       // Кто запросил WAV (0 = окно Сэмплирования)
+// Образ карты (вкладка «Карта» в окне Сэмплирования). Содержимое не читаем, возвращаем только выбранный путь
 bool g_file_ask_card = false, g_card_path_ready = false;
 std::string g_card_path;
 std::string g_file_note;
@@ -921,6 +917,7 @@ bool param_slider(const char *key, int part, xg::model &m, bridge &br, const cha
 {
 	ImGui::PushID(key);
 	const xg::param &p = P(key);
+
 	int v = 0;
 	if (!m.get(p, part, v)) {
 		ImGui::BeginDisabled();
@@ -930,7 +927,7 @@ bool param_slider(const char *key, int part, xg::model &m, bridge &br, const cha
 		ImGui::PopID();
 		return false;
 	}
-	// 書式の % は SliderInt の書式として読まれないよう重ねる
+	// Символ % дублируем, чтобы SliderInt не воспринимал его как спецификатор формата
 	const std::string shown = value_text(key, v);
 	std::string text;
 	for (char c : shown) {
@@ -940,10 +937,10 @@ bool param_slider(const char *key, int part, xg::model &m, bridge &br, const cha
 	}
 	int nv = v;
 	ImGui::SliderInt(label ? label : p.label, &nv, p.min, p.max, text.c_str());
-	// ← → で 1 つずつ（Shift で 10）。カーソルが載っている棒か、ほかに載っていなければ最後に触った棒
+	// ← → изменяют на 1 (с Shift — на 10), если курсор на этом ползунке или он в фокусе и курсор не на другом элементе
 	const bool typing = ImGui::GetIO().WantTextInput;
 	if (!typing && (ImGui::IsItemHovered() || (ImGui::IsItemFocused() && !ImGui::IsAnyItemHovered()))) {
-		// キーはこの棒がもらう（ImGui のキーボード移動で、隣の部品へ移らないように）
+		// Закрепляем стрелки за этим ползунком, чтобы навигация ImGui не перескакивала на соседний элемент
 		const ImGuiID id = ImGui::GetItemID();
 		ImGui::SetKeyOwner(ImGuiKey_LeftArrow, id);
 		ImGui::SetKeyOwner(ImGuiKey_RightArrow, id);
@@ -954,10 +951,10 @@ bool param_slider(const char *key, int part, xg::model &m, bridge &br, const cha
 			nv = std::min(p.max, nv + step);
 	}
 	if (ImGui::IsItemHovered())
-		out_hover_param(p, part);            // Ctrl＋右クリックで外へ送る
+		out_hover_param(p, part);            // Ctrl+ПКМ отправляет наружу
 	const bool changed = nv != v;
 	if (changed)
-		drag_send(br, m.set(p, part, nv));      // ドラッグ中は間引く。キーや数の打ち込みはすぐ送られる
+		drag_send(br, m.set(p, part, nv));      // При перетаскивании прореживаем; ввод с клавиатуры отправляется сразу
 	help_tip(key);
 	ImGui::PopID();
 	return changed;
@@ -965,7 +962,7 @@ bool param_slider(const char *key, int part, xg::model &m, bridge &br, const cha
 
 std::string part_name(int part)
 {
-	// エフェクトの掛け先は 64 パートの後ろに A/D INPUT が 2 つ並ぶ（実機で確かめた）
+	// После 64 партий следуют 2 входа A/D INPUT для назначения эффектов (проверено на реальном аппарате)
 	if (part == 64) return "AD1";
 	if (part == 65) return "AD2";
 	char buf[8];
@@ -974,8 +971,8 @@ std::string part_name(int part)
 	return buf;
 }
 
-// 受信チャンネルは 0-63 が A1-A16 ... D1-D16、127 が OFF。
-// C・D は実機では USB だけの口
+// Каналы приёма 0–63 соответствуют A1–A16 ... D1–D16, 127 — OFF.
+// Порты C и D на реальном аппарате доступны только по USB
 std::string channel_name(int v)
 {
 	if (v == 127)
@@ -1010,8 +1007,8 @@ std::string voice_text(int msb, int lsb, int prog, bool kit)
 
 namespace {
 
-// パートの受信チャンネル（口 × 16 + ch）。ほかのパートと同じチャンネルなら（または
-// 分からなければ）-1。チャンネルのメッセージはそのチャンネルのパート全部に効くので
+// Канал приёма партии (порт × 16 + ch). Возвращает -1, если он совпадает с каналом другой партии
+// (или неизвестен), так как канальные сообщения действуют сразу на все партии этого канала
 int own_channel(int part, xg::model &m)
 {
 	const xg::param &rp = P("part.rcv_channel");
@@ -1026,10 +1023,10 @@ int own_channel(int part, xg::model &m)
 	return rcv;
 }
 
-// バンクとプログラムを選ぶ。
-// 受信チャンネルがそのパートだけのものなら、普通のバンクセレクト（CC0・CC32）とプログラムチェンジで
-// 送る（SysEx だと LCD に Ex の印が出るので）。写しは set で書き換えるが、返ってくる SysEx は送らない。
-// チャンネルが OFF・ほかのパートと共有・分からないときは、パラメータチェンジで送る
+// Выбор банка и программы.
+// Если канал приёма принадлежит только этой партии, отправляем стандартные Bank Select (CC0, CC32)
+// и Program Change (чтобы на ЖК-дисплее не загорался индикатор Ex). Копию в модели обновляем через set,
+// но ответный SysEx не отправляем. Если канал OFF, общий или неизвестен — отправляем через Parameter Change
 void select_voice(int part, int msb, int lsb, int prog, xg::model &m, bridge &br)
 {
 	const int ch = own_channel(part, m);
@@ -1047,26 +1044,26 @@ void select_voice(int part, int msb, int lsb, int prog, xg::model &m, bridge &br
 	br.send_port(ch / 16, msg, sizeof(msg));
 }
 
-// ---- 試聴。音色を替えたら、そのパートの受信チャンネルで 1 秒だけ鳴らす
+// ---- Прослушивание (Audition). После смены тембра проигрывает ноту в течение 1 секунды на канале приёма партии
 //
-// 音色の切り替え（パラメータチェンジ）は口 A の送り口、ノートは受信チャンネルの口の送り口に乗るので、
-// 同じコマに送ると読み込む前の音色で鳴ることがある。ノートオンは少し遅らせる。
-// 送るのは画面のコマ（program_pane が描かれるたび）なので、窓を閉じたら audition_stop で止める
+// Смена тембра (Parameter Change) отправляется через порт A, а ноты — через порт канала приёма,
+// поэтому при отправке в одном кадре нота может прозвучать старым тембром. Note-On задерживается на 60 мс.
+// Обновление идёт пока рисуется program_pane; при закрытии окна звук останавливается через audition_stop
 struct audition {
-	int slot = -1;                     // 鳴らす先（口 × 16 + チャンネル）
-	std::vector<int> notes;            // 鳴らす鍵（印の付いたもの。和音になる）
+	int slot = -1;                     // Куда отправлять (порт × 16 + канал)
+	std::vector<int> notes;            // Клавиши для прослушивания (отмеченные; звучат аккордом)
 	double on_at = -1.0, off_at = -1.0;
 	bool sounding = false;
 };
 audition g_audition;
 
-// **試聴の鍵の印**。パートごとに持ち、**覚えない**（開き直すと空）。
-// 空のパートは音色を替えても鳴らさない ＝ 鳴らすかどうかを自分で決められる
-// 本体の 64 パートの後ろに、マルチパートのボードの 16 チャンネル（口 E）
+// Отметки клавиш для прослушивания. Хранятся по партиям и не сохраняются на диск (при повторном открытии пусты).
+// Если на партии нет отмеченных клавиш, смена тембра не звучит — пользователь сам решает, нужно ли прослушивание.
+// После 64 штатных партий идут 16 каналов многотембровой платы расширения (порт E)
 constexpr int AUDITION_PARTS = XG_PARTS + 16;
 bool g_audition_keys[AUDITION_PARTS][128] = {};
 
-// 一度に鳴らす数の上限。印を付けすぎても発音数を食いつぶさないように
+// Максимум одновременно звучащих нот при прослушивании, чтобы не исчерпать полифонию
 constexpr int AUDITION_MAX = 8;
 
 double now_seconds()
@@ -1085,8 +1082,8 @@ void audition_off(bridge &br)
 	a = audition{};
 }
 
-// 試聴を始める。受信が OFF（ミュート中など）なら鳴らさない。
-// **鍵盤に印が 1 つも無ければ鳴らさない**（既定はこちら）
+// Запуск прослушивания. Если приём выключен (OFF, например при Mute), звук не подаётся.
+// Если на клавиатуре не отмечено ни одной клавиши, звук также не подаётся (поведение по умолчанию)
 void audition_start(int part, int msb, xg::model &m, bridge &br)
 {
 	(void)msb;
@@ -1106,7 +1103,7 @@ void audition_start(int part, int msb, xg::model &m, bridge &br)
 	a.off_at = a.on_at + 1.0;
 }
 
-// 鍵を 1 つ指定して鳴らす（ドラムのタブの左の面）。印の付いた鍵とは別
+// Проиграть одну указанную клавишу (левая панель вкладки ударных). Независимо от отмеченных клавиш
 void audition_note(int part, int key, xg::model &m, bridge &br)
 {
 	audition_off(br);
@@ -1138,16 +1135,16 @@ void audition_tick(bridge &br)
 		audition_off(br);
 }
 
-// 音色を替えて試聴する（音色を選ぶ面から）
+// Выбрать тембр и прослушать его (из окна выбора тембра)
 void select_and_audition(int part, int msb, int lsb, int prog, xg::model &m, bridge &br)
 {
 	select_voice(part, msb, lsb, prog, m, br);
 	audition_start(part, msb, m, br);
 }
 
-// あるプログラム番号で選べる音色（MSB/LSB の組）。同じ記録に落ちるものは最初の 1 つだけで、
-// 先頭が MSB 0 / LSB 0（その番号の基本の音色）。1 つの番号で 1 万回ほど引くので、
-// 引き方が同じ間は番号ごとに覚えておく
+// Варианты тембра (пары MSB/LSB), доступные для заданного номера программы. Если разные банки ведут на одну запись,
+// оставляем только первый; первым всегда идёт MSB 0 / LSB 0 (основной тембр этого номера).
+// Поскольку функция вызывается тысячи раз на один номер, кэшируем результат для текущего режима и набора
 struct bank_choice { int msb, lsb; std::string name; };
 
 const std::vector<bank_choice> &bank_choices(const xg::voice_rom &vr, int mode, int set, int prog)
@@ -1168,7 +1165,7 @@ const std::vector<bank_choice> &bank_choices(const xg::voice_rom &vr, int mode, 
 		return cache[prog];
 	done[prog] = true;
 	std::vector<u32> seen;
-	// XG ではバンク 126・127 はキット。GS では MT-32・CM-64 の音色なので候補に入れる（issue #231）
+	// В XG банки 126 и 127 заняты ударными. В GS там находятся тембры MT-32 и CM-64, поэтому включаем их в список (#231)
 	const int msb_end = mode == 1 ? 126 : 128;
 	for (int msb = 0; msb < msb_end; msb++) {
 		for (int lsb = 0; lsb < 128; lsb++) {
@@ -1190,9 +1187,9 @@ const std::vector<bank_choice> &bank_choices(const xg::voice_rom &vr, int mode, 
 	return cache[prog];
 }
 
-} // namespace
+} // конец безымянного пространства имён
 
-// ほかの面（1 パートのボードの音色選び。single_board_pane.h）から
+// Вызывается из других панелей (выбор тембра для однотембровой платы расширения в single_board_pane.h)
 void pick_voice(int part, int msb, int lsb, int prog, xg::model &m, bridge &br) { select_and_audition(part, msb, lsb, prog, m, br); }
 void audition_step(bridge &br) { audition_tick(br); }
 
@@ -1201,7 +1198,7 @@ void audition_stop(bridge &br)
 	audition_off(br);
 }
 
-// ボードのチャンネルの試聴。口 E（5 つ目の口）のそのチャンネルで鳴らす
+// Прослушивание канала платы расширения: воспроизводит ноту на этом канале порта E (пятого порта)
 void audition_board(int channel, bridge &br)
 {
 	audition_off(br);
@@ -1229,7 +1226,7 @@ void program_menu(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 	int msb = 0, lsb = 0, prog = 0;
 	const bool known = m.get(P("part.bank_msb"), part, msb) && m.get(P("part.bank_lsb"), part, lsb) &&
 	                   m.get(P("part.program"), part, prog);
-	msb = shown_bank_msb(part, m, msb);          // GS のドラム（issue #52）
+	msb = shown_bank_msb(part, m, msb);          // Ударные GS (задача #52)
 	const int mode = ram ? ram->voice_mode : 1;
 	const int set  = ram ? ram->voice_set : 1;
 	const xg::voice_rom *vr = voices();
@@ -1238,7 +1235,7 @@ void program_menu(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 	ImGui::TextDisabled(UI_TEXT(xgui_part_fmt, "Part %s"), part_name(part).c_str());
 	ImGui::Separator();
 
-	// ---- 分類 → 基本の音色（プログラム番号）→ その音色のバンク違い
+	// ---- Категория → основной тембр (номер программы) → вариации банков для этого тембра
 	for (int g = 0; g < 16; g++) {
 		const bool here = known && !drum && prog / 8 == g;
 		if (ImGui::BeginMenu(GM_GROUPS[g])) {
@@ -1254,7 +1251,7 @@ void program_menu(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 				std::snprintf(label, sizeof(label), "%3d  %s", i + 1, base.c_str());
 				const std::vector<bank_choice> *list = vr ? &bank_choices(*vr, mode, set, i) : nullptr;
 				if (!list || list->size() <= 1) {
-					// バンク違いが無い。そのまま選ぶ
+					// Вариаций банков нет — выбираем напрямую
 					if (ImGui::MenuItem(label, nullptr, current))
 						select_voice(part, 0, 0, i, m, br);
 					continue;
@@ -1277,13 +1274,12 @@ void program_menu(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 			}
 			ImGui::EndMenu();
 		}
-		if (here) {                                   // いまの分類に印
+		if (here) {                                   // Отмечаем текущую категорию
 			ImGui::SameLine();
 			ImGui::TextDisabled("●");
 		}
 	}
-
-	// ---- ドラムキットと効果音キット
+	// ---- Наборы ударных и спецэффектов
 	ImGui::Separator();
 	for (int kit_msb : { 127, 126 }) {
 		const char *short_name = kit_msb == 127 ? UI_TEXT(xgui_kit_drum, "Drum kit")
@@ -1297,7 +1293,7 @@ void program_menu(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 			if (vr && kit.empty())
 				continue;
 			if (!vr && i)
-				break;                                // 名前が読めないときは 1 番だけ
+				break;                                // Если имена из ROM не читаются, оставляем только №1
 			char label[48];
 			std::snprintf(label, sizeof(label), "%3d  %s", i + 1, vr ? kit.c_str() : "Kit");
 			if (ImGui::MenuItem(label, nullptr, known && drum && msb == kit_msb && i == prog))
@@ -1312,16 +1308,17 @@ void program_menu(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 }
 
 
-// 出しっぱなしの音色選び。品書きと違って、押しても閉じないので続けて選べる。
-//   左: 分類（16 の組 + ドラム + 効果音）
-//   右上: その分類の基本の音色（キットならキットの並び）
-//   右下: いまの音色のバンク違い
-// 分類は自分で選べるが、外から音色が変わったときは今の音色の分類へ移す
-// いまのピッチベンド。入ってきた MIDI から取る（xg_ui.h の注記）。
-// 受信チャンネルの分からないパートでは何も出さない
-// 見かけのバンク MSB（xg_ui.h の注記）。GS のドラムは MSB 0 のまま来るので、
-// パートの MODE がドラムなら 127 として扱う。実測（GS リセット → B9 00 00 → C9 18）で
-// MSB は 0、MODE は 2 のままになることを確かめてある
+// Постоянная панель выбора тембра: в отличие от всплывающего меню, она не закрывается при нажатии,
+// позволяя перебирать звуки подряд.
+//   Слева: категория (16 групп + ударные + спецэффекты)
+//   Справа вверху: основные тембры выбранной категории (или список наборов)
+//   Справа внизу: вариации банков для текущего тембра
+// Категорию можно выбирать вручную, но при внешней смене тембра панель переходит на его категорию.
+// Текущий Pitch Bend берётся из входящего MIDI (см. примечание в xg_ui.h).
+// Для партий с неизвестным каналом приёма ничего не выводится.
+// Отображаемый банк MSB (см. примечание в xg_ui.h): ударные GS приходят с MSB 0, поэтому
+// если у партии включён режим ударных (MODE != 0), трактуем MSB как 127. Проверено на реальном
+// аппарате (сброс GS → B9 00 00 → C9 18 оставляет MSB = 0 и MODE = 2).
 int shown_bank_msb(int part, xg::model &m, int msb)
 {
 	if (msb == 126 || msb == 127)
@@ -1343,8 +1340,6 @@ bool shown_kit(int part, xg::model &m, int msb, const xg_snapshot *ram)
 		ram = current_ram();
 	return !ram || xg::voice_rom::kit_bank(ram->voice_mode, msb);
 }
-
-
 void bend_now_line(int part, xg::model &m, const xg_snapshot *ram)
 {
 	if (!ram)
@@ -1354,7 +1349,7 @@ void bend_now_line(int part, xg::model &m, const xg_snapshot *ram)
 	if (rcv < 0 || rcv >= XG_PARTS)
 		return;
 	const int b = ram->bend[rcv];
-	int range = 0x42;                        // PB Pitch Control（0x40 が 0 半音）
+	int range = 0x42;                        // PB Pitch Control (0x40 соответствует 0 полутонов)
 	m.get(P("part.bend_pitch"), part, range);
 	ImGui::TextDisabled(UI_TEXT(xgui_bend_now_fmt, "Now %+d (%+.2f semitones)"),
 	                    b, double(b) / 8192.0 * double(range - 0x40));
@@ -1368,7 +1363,7 @@ void program_pane(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 	int msb = 0, lsb = 0, prog = 0;
 	const bool known = m.get(P("part.bank_msb"), part, msb) && m.get(P("part.bank_lsb"), part, lsb) &&
 	                   m.get(P("part.program"), part, prog);
-	msb = shown_bank_msb(part, m, msb);          // GS のドラム（issue #52）
+	msb = shown_bank_msb(part, m, msb);          // Ударные GS (задача #52)
 	const int mode = ram ? ram->voice_mode : 1;
 	const int set  = ram ? ram->voice_set : 1;
 	const xg::voice_rom *vr = voices();
@@ -1377,7 +1372,7 @@ void program_pane(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 
 	audition_tick(br);
 
-	// 今見ている分類。音色が外から変わったら追いかける
+	// Текущая просматриваемая категория; при внешней смене тембра переключаемся на новую
 	static int group = -1;
 	static int last_part = -1, last_seen = -1;
 	const int seen = known ? (msb << 8) | prog : -1;
@@ -1390,7 +1385,7 @@ void program_pane(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 	const ImGuiStyle &st = ImGui::GetStyle();
 	const ImVec2 avail = ImGui::GetContentRegionAvail();
 
-	// ---- 左: 分類。いまの音色がある分類には印
+	// ---- Слева: категории; текущая категория тембра отмечена точкой
 	const float group_w = std::min(fs * 10.5f, avail.x * 0.45f);
 	if (ImGui::BeginChild("groups", ImVec2(group_w, 0), ImGuiChildFlags_Borders)) {
 		for (int g = 0; g < 18; g++) {
@@ -1399,7 +1394,7 @@ void program_pane(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 			std::snprintf(label, sizeof(label), "%s%s##g%d", name, known && g == now_group ? " ●" : "", g);
 			if (g == GROUP_DRUM)
 				ImGui::Separator();
-			// 今見ているのと違う分類を押したら、その分類の先頭の音色（キットなら先頭のキット）に替える
+			// При выборе другой категории переключаемся на первый тембр (или первый набор) в ней
 			if (ImGui::Selectable(label, g == group) && g != group) {
 				group = g;
 				if (g < GROUP_DRUM) {
@@ -1417,8 +1412,8 @@ void program_pane(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 	ImGui::EndChild();
 	ImGui::SameLine();
 
-	// ---- 右: 上に音色、下にバンク違い。中身が無くても枠は残す（並びが跳ねないように）。
-	// 音色は 8 つなら 8 行ぶんの高さ、キットのように多いときは半分まで。残りはバンク違いに回す
+	// ---- Справа: сверху тембры, снизу вариации банков. Рамки сохраняем даже если внутри пусто (чтобы верстка не прыгала).
+	// Для 8 тембров высота — 8 строк, для длинных списков наборов — половина высоты; остальное под вариации банков
 	const bool kits = group >= GROUP_DRUM;
 	const int kit_msb = group == GROUP_DRUM ? 127 : 126;
 	const std::vector<bank_choice> *banks = (known && !kit_now && vr) ? &bank_choices(*vr, mode, set, prog) : nullptr;
@@ -1458,7 +1453,7 @@ void program_pane(int part, xg::model &m, const xg_snapshot *ram, bridge &br)
 	}
 	ImGui::EndChild();
 
-	// ---- 同じ番号のバンク違い（いまの音色の）
+	// ---- Вариации банков для того же номера программы (текущего тембра)
 	if (ImGui::BeginChild("banks", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
 		if (banks && banks->size() > 1) {
 			ImGui::TextDisabled(UI_TEXT(xgui_bank_diff_fmt, "Bank variations of %3d"), prog + 1);
@@ -1487,7 +1482,7 @@ void drum_pane(int part, xg::model &m, bridge &br)
 	int msb = 0, lsb = 0, prog = 0;
 	const bool known = m.get(P("part.bank_msb"), part, msb) && m.get(P("part.bank_lsb"), part, lsb) &&
 	                   m.get(P("part.program"), part, prog);
-	msb = shown_bank_msb(part, m, msb);          // GS のドラム（issue #52）
+	msb = shown_bank_msb(part, m, msb);          // Ударные GS (задача #52)
 	const bool kit = known && shown_kit(part, m, msb);
 	const xg::voice_rom *vr = voices();
 	const int key = shape_drum_key();
@@ -1497,7 +1492,7 @@ void drum_pane(int part, xg::model &m, bridge &br)
 	const ImVec2 avail = ImGui::GetContentRegionAvail();
 	const float fs = ImGui::GetFontSize();
 
-	// ---- 左: キット。ドラムキット（バンク 127）の下に効果音キット（バンク 126）
+	// ---- Слева: наборы; под наборами ударных (банк 127) идут наборы спецэффектов (банк 126)
 	const float kit_w = std::min(fs * 8.5f, avail.x * 0.45f);
 	if (ImGui::BeginChild("kits", ImVec2(kit_w, 0), ImGuiChildFlags_Borders)) {
 		for (int kmsb : { 127, 126 }) {
@@ -1521,12 +1516,12 @@ void drum_pane(int part, xg::model &m, bridge &br)
 	ImGui::EndChild();
 	ImGui::SameLine();
 
-	// ---- 右: いまのキットの鍵ごとの楽器名。音の無い鍵は薄く番号だけ
+	// ---- Справа: названия инструментов по клавишам текущего набора; пустые клавиши показаны тусклыми номерами
 	if (ImGui::BeginChild("keys", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
 		if (!kit || !vr) {
 			ImGui::TextWrapped("%s", UI_TEXT(xgui_drum_pick_kit, "Choose a kit on the left to list the instrument of each key here"));
 		} else {
-			// ドラムのタブで鍵が替わったら、その行まで送る
+			// Если на вкладке ударных переключили клавишу, прокручиваем список до неё
 			static int shown_key = -1;
 			const bool follow = key != shown_key || ImGui::IsWindowAppearing();
 			shown_key = key;
@@ -1551,20 +1546,21 @@ void drum_pane(int part, xg::model &m, bridge &br)
 	ImGui::EndChild();
 }
 
-// ---- 説明（ヘルプ）と言語
+// ---- Справка (Help) и языки
 //
-// 文は「キー → 言語ごとの文」の表で持つ。ここの文は日本語と英語の 2 つ（locale/ にはまだ出していない）。
-// 3 つ目より先の言語では英語で出る。今の言語は ui::get_lang() が持ち、--lang・editor.ini・
-// ロケールの順で決まる（ui/lang.h）。このファイルの古い g_lang は無い。
+// Строки хранятся в таблице «ключ → текст по языкам» (японский, английский; в этом форке добавлен русский).
+// Для остальных языков (если перевод отсутствует) выводится английский. Текущий язык хранится в ui::get_lang()
+// и определяется по порядку: параметр --lang → файл editor.ini → системная локаль (ui/lang.h).
 
 namespace {
 
-// 言語の並びと数は ui/lang.h が持つ（editor.ini には code で残す）。
-// HELP の text[] は同じ並びで持つ（頭の 2 つが日本語と英語）。文が無い言語は英語で出す。
-static_assert(ui::NLANG >= 2 && int(ui::lang::ja) == 0 && int(ui::lang::en) == 1, "HELP rows below are { Japanese, English }");
+// Порядок и количество языков задаются в ui/lang.h (в editor.ini сохраняется код языка).
+// Массив text[] в HELP идёт в том же порядке (ja, en, ru). Отсутствующие переводы заменяются английским.
+static_assert(ui::NLANG >= 3 && int(ui::lang::ja) == 0 && int(ui::lang::en) == 1 && int(ui::lang::ru) == 2,
+              "HELP rows below are { Japanese, English, Russian }");
 struct help_text { const char *name; const char *text[ui::NLANG]; };
 
-// 見出し（一覧の列）とパラメータのキー。初めて触る人に向けて、何が変わるかを書く
+// Заголовки (столбцы списка) и ключи параметров: пояснения для начинающих о том, на что влияет параметр
 const help_text HELP[] = {
 	{ "パート（右クリックで音色）", {
 		"MU2000 は 32 のパートを同時に鳴らせる。A1-A16 は MIDI IN A の 1-16ch、\n"
@@ -1576,102 +1572,143 @@ const help_text HELP[] = {
 		"B1-B16 receive MIDI IN B channels 1-16 (the receive channel can be changed).\n"
 		"Right-click to choose the voice (program and bank).\n"
 		"M on the right mutes the part, S solos it (only soloed parts play; any number can be soloed).\n"
-		"Muting sets the part's receive channel to OFF and restores it afterwards." } },
+		"Muting sets the part's receive channel to OFF and restores it afterwards.",
+		"MU2000 воспроизводит 32 партии одновременно. A1–A16 принимают каналы 1–16 с MIDI IN A,\n"
+		"B1–B16 — каналы 1–16 с MIDI IN B (канал приёма можно изменить).\n"
+		"Нажмите ПКМ для выбора тембра (Program и Bank).\n"
+		"Кнопка M справа включает Mute партии, S — Solo (звучат только партии с включённым Solo; можно выбрать несколько).\n"
+		"Mute переводит канал приёма партии в OFF и возвращает исходный канал при отключении." } },
 	{ "マスター", {
 		"全体に効く値。移調（Transpose）とマスターチューンもここに出る",
-		"Settings for the whole mix, including transpose and master tune." } },
+		"Settings for the whole mix, including transpose and master tune.",
+		"Общие настройки для всего микса, включая Transpose и Master Tune." } },
 	{ "M.VOL", {
 		"マスターボリューム。全体の音量",
-		"Master volume. The overall output level." } },
+		"Master volume. The overall output level.",
+		"Master Volume — общий уровень громкости на выходе." } },
 	{ "REVERB", {
 		"システムのリバーブ。全パートで 1 台を共有する残響のエフェクト。\n"
 		"上の行が種類（右クリックで HALL 1 などを選ぶ）、下が戻り量（エフェクトの音をどれだけ全体に戻すか）。\n"
 		"各パートがどれだけ送るかは、パートの表の REV",
 		"The system reverb, one unit shared by all parts.\n"
 		"Top line: type (right-click to choose, e.g. HALL 1). Bottom: return level.\n"
-		"How much each part sends is the REV column in the part table." } },
+		"How much each part sends is the REV column in the part table.",
+		"Системный Reverb — общий блок реверберации для всех партий.\n"
+		"Верхняя строка: тип (нажмите ПКМ для выбора, например HALL 1). Нижняя: уровень Return.\n"
+		"Уровень посыла каждой партии задаётся в столбце REV таблицы партий." } },
 	{ "CHORUS", {
 		"システムのコーラス。全パートで 1 台を共有する揺れと広がりのエフェクト。\n"
 		"上の行が種類（右クリックで選ぶ）、下が戻り量。各パートの送り量はパートの表の CHO",
 		"The system chorus, one unit shared by all parts.\n"
-		"Top line: type (right-click to choose). Bottom: return level. Per-part sends are the CHO column." } },
+		"Top line: type (right-click to choose). Bottom: return level. Per-part sends are the CHO column.",
+		"Системный Chorus — общий блок модуляции и расширения для всех партий.\n"
+		"Верхняя строка: тип (выбор по ПКМ). Нижняя: уровень Return. Посылы партий задаются в столбце CHO." } },
 	{ "VARIATION", {
 		"バリエーションエフェクト。種類はディレイやアンプシミュレータなど、インサーションと同じ 27 種類。\n"
 		"右クリックで種類と接続を選ぶ。SYSTEM ならリバーブと同じく全パートから送り（パートの VAR）、\n"
 		"INSERTION なら 1 つのパートの通り道に直に入る（→ の先のパート）",
 		"The variation effect, with the same 27 types as the insertion effects.\n"
 		"Right-click to choose the type and connection. SYSTEM: parts send to it like reverb (the VAR column).\n"
-		"INSERTION: it is placed directly in one part's signal path (the part after the arrow)." } },
+		"INSERTION: it is placed directly in one part's signal path (the part after the arrow).",
+		"Эффект Variation: те же 27 типов обработки (Delay, Amp Simulator и др.), что и в Insertion.\n"
+		"Нажмите ПКМ для выбора типа и режима подключения. SYSTEM: работает на посылах от всех партий (столбец VAR).\n"
+		"INSERTION: включается напрямую в разрыв одной выбранной партии (указанной после стрелки →)." } },
 	{ "INS 1", {
 		"インサーションエフェクト 1。1 つのパートにだけ掛かる。\n"
 		"右クリックで種類と掛けるパート。つかんでパートの表の INS 欄に落としても掛けられる",
 		"Insertion effect 1, applied to a single part.\n"
-		"Right-click to choose the type and the part, or drag it onto a part's INS cell." } },
-	{ "INS 2", { "インサーションエフェクト 2。使い方は INS 1 と同じ", "Insertion effect 2. Works like INS 1." } },
-	{ "INS 3", { "インサーションエフェクト 3。使い方は INS 1 と同じ", "Insertion effect 3. Works like INS 1." } },
-	{ "INS 4", { "インサーションエフェクト 4。使い方は INS 1 と同じ", "Insertion effect 4. Works like INS 1." } },
+		"Right-click to choose the type and the part, or drag it onto a part's INS cell.",
+		"Insertion-эффект 1, применяемый только к одной партии.\n"
+		"Нажмите ПКМ для выбора типа и партии или перетащите блок в ячейку INS нужной партии." } },
+	{ "INS 2", { "インサーションエフェクト 2。使い方は INS 1 と同じ", "Insertion effect 2. Works like INS 1.", "Insertion-эффект 2. Работает аналогично INS 1." } },
+	{ "INS 3", { "インサーションエフェクト 3。使い方は INS 1 と同じ", "Insertion effect 3. Works like INS 1.", "Insertion-эффект 3. Работает аналогично INS 1." } },
+	{ "INS 4", { "インサーションエフェクト 4。使い方は INS 1 と同じ", "Insertion effect 4. Works like INS 1.", "Insertion-эффект 4. Работает аналогично INS 1." } },
 	{ "SPECTRUM", {
 		"最終の出力（スピーカーに出る音。エフェクトとマスター EQ のあと）のスペクトラム。\n"
 		"横は周波数（30Hz〜16kHz）、縦は大きさ（いちばん大きい所から 60dB）",
 		"The spectrum of the final output (what reaches the speakers, after the effects and the master EQ).\n"
-		"Frequency sideways (30 Hz to 16 kHz), level upwards (60 dB below the loudest point)." } },
+		"Frequency sideways (30 Hz to 16 kHz), level upwards (60 dB below the loudest point).",
+		"Спектр итогового выходного сигнала (после всех эффектов и Master EQ).\n"
+		"По горизонтали — частота (от 30 Гц до 16 кГц), по вертикали — уровень (диапазон 60 дБ от пика)." } },
 	{ "MASTER EQ", {
 		"マスター EQ。全部の音の最後に掛かる 5 つの帯のイコライザ。左が低い音、右が高い音。\n"
 		"点をつまんで、横で周波数、縦でゲイン（±12dB）。点の近くでホイールを回すと幅（Q）。\n"
 		"右クリックで種類（FLAT / JAZZ / POPS / ROCK / CONCERT）と、両端の帯をシェルフにするかピークにするか",
 		"Master EQ: a 5-band equaliser applied last, to everything. Low frequencies on the left, high on the right.\n"
 		"Drag a point sideways for frequency and up/down for gain (+/-12 dB). Use the wheel near a point for its width (Q).\n"
-		"Right-click for the preset type (FLAT / JAZZ / POPS / ROCK / CONCERT) and the shape of the outer bands." } },
+		"Right-click for the preset type (FLAT / JAZZ / POPS / ROCK / CONCERT) and the shape of the outer bands.",
+		"Master EQ — 5-полосный эквалайзер на выходе всего микса. Слева низкие частоты, справа высокие.\n"
+		"Тяните точку по горизонтали для настройки частоты, по вертикали — усиления (±12 дБ); колесо мыши меняет ширину полосы (Q).\n"
+		"ПКМ открывает выбор пресета (FLAT / JAZZ / POPS / ROCK / CONCERT) и типа крайних полос (Shelving / Peaking)." } },
 	{ "MASTER", {
 		"全体に効く値。VOL はマスターボリューム、REV・CHO・VAR はそれぞれのエフェクトの\n"
 		"戻り量（エフェクトを通った音を、どれだけ全体に戻すか）",
 		"Values for the whole mix. VOL is the master volume; REV, CHO and VAR are the\n"
-		"effect return levels (how much of each effect's output is mixed back in)." } },
+		"effect return levels (how much of each effect's output is mixed back in).",
+		"Общие значения для всего микса. VOL — Master Volume; REV, CHO и VAR —\n"
+		"уровни Return эффектов (сколько обработанного сигнала подмешивается в микс)." } },
 	{ "MASTER.INS", {
 		"システムのエフェクトの種別。R がリバーブ、C がコーラス、V がバリエーション。\n"
 		"バリエーションの接続が INSERTION のときは、1 つのパートにだけ掛かるので薄く出す",
 		"System effect types: R reverb, C chorus, V variation.\n"
-		"The variation is dimmed when it is connected as INSERTION (it then applies to one part only)." } },
+		"The variation is dimmed when it is connected as INSERTION (it then applies to one part only).",
+		"Типы системных эффектов: R — Reverb, C — Chorus, V — Variation.\n"
+		"Индикатор V отображается тусклым, если Variation подключён в режиме INSERTION (действует только на одну партию)." } },
 	{ "INS", {
 		"このパートだけに掛かっているエフェクト。\n"
 		"1-4 はインサーションエフェクト、V は接続が INSERTION のバリエーション。\n"
 		"歪みやワウ、アンプシミュレータなど、1 つの楽器にだけ掛けたいものに使う",
 		"Effects applied to this part only.\n"
 		"1-4 are insertion effects; V is the variation effect when connected as INSERTION.\n"
-		"Used for things you want on a single instrument, such as distortion, wah or amp simulation." } },
+		"Used for things you want on a single instrument, such as distortion, wah or amp simulation.",
+		"Эффекты, назначенные только на эту партию.\n"
+		"1–4 — Insertion-эффекты; V — Variation при подключении в режиме INSERTION.\n"
+		"Используются для обработки отдельного инструмента (Distortion, Wah, Amp Simulator и т. п.)." } },
 	{ "VEL", {
 		"鍵盤を弾いた強さ（ベロシティ）。音が鳴るたびに跳ねて、落ちていく",
-		"How hard the key was played (velocity). Jumps on each note and falls back." } },
+		"How hard the key was played (velocity). Jumps on each note and falls back.",
+		"Сила нажатия клавиши (Velocity). Подпрыгивает при каждой ноте и плавно спадает." } },
 	{ "SPEC", {
 		"このパートがいま出している音のスペクトラム。横は周波数（左が低い 30Hz、右が高い 16kHz）、\n"
 		"縦は大きさ（そのパートのいちばん大きい所から 60dB）。声ごとの出力をパートに振り分けて足したもの\n"
 		"（インサーション・システムエフェクトより前）",
 		"The spectrum of what this part is playing now. Frequency sideways (30 Hz on the left to 16 kHz on the right),\n"
 		"level upwards (60 dB below this part's loudest point). The voices' outputs summed per part,\n"
-		"before insertion and system effects." } },
+		"before insertion and system effects.",
+		"Спектр текущего звучания этой партии. По горизонтали — частота (от 30 Гц слева до 16 кГц справа),\n"
+		"по вертикали — уровень (диапазон 60 дБ от пика партии). Сумма голосов партии\n"
+		"до обработки эффектами Insertion и System." } },
 	{ "VOL", {
 		"パートの音量（CC7 / Volume）。曲の中のパートどうしの大きさの釣り合いを取る",
-		"Part volume (CC7). Balances the loudness of the parts against each other." } },
+		"Part volume (CC7). Balances the loudness of the parts against each other.",
+		"Громкость партии (CC7 / Volume). Используется для баланса громкости между партиями." } },
 	{ "EXP", {
 		"エクスプレッション（CC11）。音量をさらに絞る。VOL と掛け算で効き、\n"
 		"曲の中で抑揚（だんだん大きく・小さく）をつけるのに使われる。\n"
 		"触ると、そのパートの受信チャンネルへ CC11 を送る",
 		"Expression (CC11). Scales the volume further, multiplied with VOL.\n"
-		"Songs use it for swells and fades. Editing sends CC11 on the part's receive channel." } },
+		"Songs use it for swells and fades. Editing sends CC11 on the part's receive channel.",
+		"Expression (CC11) — дополнительный регулятор громкости, умножаемый на VOL.\n"
+		"Используется для динамических нарастаний и затуханий. Изменение отправляет CC11 в канал приёма партии." } },
 	{ "PAN", {
 		"左右の位置（CC10 / Pan）。C が真ん中、L は左、R は右。Rnd は弾くたびにばらばら",
-		"Stereo position (CC10). C is centre, L left, R right. Rnd moves on every note." } },
+		"Stereo position (CC10). C is centre, L left, R right. Rnd moves on every note.",
+		"Положение в стереопанораме (CC10 / Pan). C — центр, L — влево, R — вправо. Rnd — случайная панорама на каждую ноту." } },
 	{ "P.BEND", {
 		"ピッチベンド。音程を滑らかに上げ下げする。0 が元の音程。表示だけ",
-		"Pitch bend. Slides the pitch up or down; 0 is the original pitch. Display only." } },
+		"Pitch bend. Slides the pitch up or down; 0 is the original pitch. Display only.",
+		"Pitch Bend — плавный сдвиг высоты тона; 0 — исходная высота. Только индикация." } },
 	{ "MOD", {
 		"モジュレーション（CC1）。ビブラートなど、音の揺れの深さ。\n"
 		"触ると、そのパートの受信チャンネルへ CC1 を送る",
 		"Modulation (CC1). Depth of vibrato and similar wobble.\n"
-		"Editing sends CC1 on the part's receive channel." } },
+		"Editing sends CC1 on the part's receive channel.",
+		"Modulation (CC1) — глубина вибрато и аналогичной модуляции.\n"
+		"Изменение отправляет CC1 в канал приёма партии." } },
 	{ "HOLD", {
 		"ダンパーペダル（CC64）。ON の間は、鍵盤を離しても音が伸びる。表示だけ",
-		"Damper pedal (CC64). While ON, notes keep sounding after the keys are released. Display only." } },
+		"Damper pedal (CC64). While ON, notes keep sounding after the keys are released. Display only.",
+		"Педаль сустейна (CC64 / Hold). Пока включена (ON), ноты продолжают звучать после отпускания клавиш. Только индикация." } },
 	{ "FILTER", {
 		"フィルタ。左が低い音、右が高い音で、どこまで通すかの形。\n"
 		"点を横に動かすとカットオフ（CC74 / Brightness）。右へ明るく、左へこもった音になる。\n"
@@ -1680,7 +1717,11 @@ const help_text HELP[] = {
 		"Filter. Shows how much of the sound passes, from low (left) to high (right).\n"
 		"Drag the point sideways for cutoff (CC74, brightness): right is brighter, left is duller.\n"
 		"Drag it up and down for resonance (CC71, harmonic content): up emphasises the area around the cutoff.\n"
-		"Both are relative to the voice's own settings. The curve is a guide, not the real frequency response." } },
+		"Both are relative to the voice's own settings. The curve is a guide, not the real frequency response.",
+		"Фильтр (Filter): слева низкие частоты, справа высокие — показывает полосу пропускания.\n"
+		"Сдвиг точки по горизонтали меняет Cutoff (CC74 / Brightness): вправо — ярче, влево — глуше.\n"
+		"Сдвиг по вертикали меняет Resonance (CC71 / Harmonic Content): вверх — подчёркивает область вокруг Cutoff.\n"
+		"Оба параметра задаются относительно исходных настроек тембра. Кривая носит ориентировочный характер." } },
 	{ "VIB", {
 		"ビブラート。弾いてから音程がどう揺れるかの形。\n"
 		"波の山の点を横に動かすと速さ（Rate、左へ速く）、縦に動かすと深さ（Depth）。\n"
@@ -1689,25 +1730,36 @@ const help_text HELP[] = {
 		"Vibrato: how the pitch wobbles after a note starts.\n"
 		"Drag the crest of the wave sideways for speed (rate, left is faster) and up/down for depth.\n"
 		"Drag the end of the flat part sideways for the delay before the vibrato starts.\n"
-		"All relative to the voice's own settings. The drawing is a guide." } },
+		"All relative to the voice's own settings. The drawing is a guide.",
+		"Вибрато (Vibrato): форма колебаний высоты тона после взятия ноты.\n"
+		"Сдвиг вершины волны по горизонтали меняет скорость (Rate, влево — быстрее), по вертикали — глубину (Depth).\n"
+		"Сдвиг конца ровного участка меняет задержку перед началом вибрато (Delay).\n"
+		"Все значения задаются относительно настроек тембра. График носит ориентировочный характер." } },
 	{ "EQ", {
 		"パートの EQ。左が低い音、右が高い音。点 1 が低音、点 2 が高音（どちらもシェルフ）。\n"
 		"点をつまんで、横で周波数、縦でゲイン（±12dB）",
 		"Part EQ. Low frequencies on the left, high on the right. Point 1 is bass, point 2 is treble (both shelving).\n"
-		"Drag a point sideways for frequency and up/down for gain (+/-12 dB)." } },
+		"Drag a point sideways for frequency and up/down for gain (+/-12 dB).",
+		"EQ партии: слева низкие частоты, справа высокие. Точка 1 — низкие (Bass), точка 2 — высокие (Treble), обе типа Shelving.\n"
+		"Тяните точку по горизонтали для настройки частоты, по вертикали — усиления (±12 дБ)." } },
 	{ "EG", {
 		"音量の変わり方（エンベロープ）。左から、鍵盤を押して立ち上がる（アタック）、\n"
 		"伸ばしている音量へ落ち着く（ディケイ）、伸ばしている間、離して消える（リリース）。\n"
 		"3 つの点を横につまんで動かすと、それぞれの長さが変わる（音色の元の長さに対する増減）",
 		"How the volume changes over a note (the envelope). From the left: rise after the key is pressed (attack),\n"
 		"settle to the held level (decay), the held part, and fade after release (release).\n"
-		"Drag the three points sideways to change each time, relative to the voice's own settings." } },
+		"Drag the three points sideways to change each time, relative to the voice's own settings.",
+		"Огибающая громкости (EG): слева направо — нарастание при нажатии клавиши (Attack),\n"
+		"спад до уровня удержания (Decay), фаза удержания и затухание после отпускания (Release).\n"
+		"Перетаскивайте три точки по горизонтали для изменения длительности фаз относительно исходных настроек тембра." } },
 	{ "REV", {
 		"リバーブへの送り量（CC91）。部屋やホールの響き（残響）をどれだけ足すか",
-		"Reverb send (CC91). How much room or hall ambience is added." } },
+		"Reverb send (CC91). How much room or hall ambience is added.",
+		"Посыл на Reverb (CC91) — сколько пространственной реверберации подмешивается к партии." } },
 	{ "CHO", {
 		"コーラスへの送り量（CC93）。音をわずかに揺らして、厚みや広がりを足す",
-		"Chorus send (CC93). Adds thickness and width by gently detuning the sound." } },
+		"Chorus send (CC93). Adds thickness and width by gently detuning the sound.",
+		"Посыл на Chorus (CC93) — добавляет плотность и объём за счёт лёгкой модуляции высоты." } },
 	{ "VAR", {
 		"バリエーションエフェクトへの送り量（CC94）。\n"
 		"バリエーションの接続が SYSTEM のときだけ効く（リバーブやコーラスと同じく、\n"
@@ -1716,138 +1768,173 @@ const help_text HELP[] = {
 		"Variation effect send (CC94).\n"
 		"Only used when the variation is connected as SYSTEM (like reverb and chorus,\n"
 		"one shared effect that every part sends to).\n"
-		"When connected as INSERTION it applies to a single part and this value is ignored." } },
+		"When connected as INSERTION it applies to a single part and this value is ignored.",
+		"Посыл на эффект Variation (CC94).\n"
+		"Действует только при подключении Variation в режиме SYSTEM (как Reverb и Chorus,\n"
+		"когда один общий блок принимает посылы со всех партий).\n"
+		"В режиме INSERTION эффект включён в разрыв одной партии, и это значение игнорируется." } },
 
-	{ "part.volume", { "パートの音量（CC7）", "Part volume (CC7)." } },
-	{ "part.pan", { "左右の位置（CC10）。C が真ん中", "Stereo position (CC10). C is centre." } },
+	{ "part.volume", { "パートの音量（CC7）", "Part volume (CC7).", "Громкость партии (CC7)." } },
+	{ "part.pan", { "左右の位置（CC10）。C が真ん中", "Stereo position (CC10). C is centre.", "Положение в стереопанораме (CC10). C — центр." } },
 	{ "part.dry_level", {
 		"エフェクトを通さない元の音の量。下げると、エフェクトの音だけが残る",
-		"Level of the unprocessed sound. Lower it to hear only the effects." } },
-	{ "part.reverb_send", { "リバーブへの送り量（CC91）。響きの量", "Reverb send (CC91)." } },
-	{ "part.chorus_send", { "コーラスへの送り量（CC93）。広がりと揺れ", "Chorus send (CC93)." } },
+		"Level of the unprocessed sound. Lower it to hear only the effects.",
+		"Уровень необработанного сигнала (Dry). При уменьшении остаётся только звук эффектов." } },
+	{ "part.reverb_send", { "リバーブへの送り量（CC91）。響きの量", "Reverb send (CC91).", "Посыл на Reverb (CC91)." } },
+	{ "part.chorus_send", { "コーラスへの送り量（CC93）。広がりと揺れ", "Chorus send (CC93).", "Посыл на Chorus (CC93)." } },
 	{ "part.variation_send", {
 		"バリエーションへの送り量（CC94）。接続が SYSTEM のときだけ効く",
-		"Variation send (CC94). Only used when the variation is connected as SYSTEM." } },
-	{ "drum.Pitch", { "打の高さ（粗）。半音ずつ。0 が元の高さ", "The key's pitch, coarse, in semitones. 0 is the original pitch" } },
-	{ "drum.Fine", { "打の高さ（細）。セントずつ", "The key's pitch, fine, in cents" } },
-	{ "drum.Level", { "打の音量", "The key's level" } },
-	{ "drum.Alt", { "オルタネートグループ。同じ番号の打は互いを止める（ハイハットの開閉など）。Off は組なし", "Alternate group. Keys with the same number cut each other off (open and closed hi-hat). Off means none" } },
-	{ "drum.Pan", { "打のパン。Rnd は打つたびに位置が変わる", "The key's pan. Rnd moves it on every hit" } },
-	{ "drum.Rev", { "リバーブへの送り。パートの送り（CC91）と掛け合わせる", "Send to reverb, multiplied by the part's send (CC91)" } },
-	{ "drum.Cho", { "コーラスへの送り。パートの送り（CC93）と掛け合わせる", "Send to chorus, multiplied by the part's send (CC93)" } },
-	{ "drum.Var", { "バリエーションへの送り", "Send to variation" } },
-	{ "drum.Assign", { "Single は同じ打が重なると前の音を止める。Multi は重ねて鳴らす", "Single stops the previous hit of the same key; Multi lets hits overlap" } },
-	{ "drum.RcvOff", { "ノートオフを受けるか。Off なら打ったら鳴りきる", "Whether note-off is received. Off lets each hit ring out" } },
-	{ "drum.RcvOn", { "ノートオンを受けるか。Off ならこの鍵は鳴らない", "Whether note-on is received. Off silences this key" } },
-	{ "drum.Cutoff", { "フィルタの切る高さ。この鍵の元の値からずらす（− で暗く）", "Filter cutoff, shifted from the key's own value (minus is darker)" } },
-	{ "drum.Reso", { "フィルタの共振。この鍵の元の値からずらす", "Filter resonance, shifted from the key's own value" } },
-	{ "drum.Atk", { "EG の立ち上がりの速さ（− でゆっくり）", "EG attack rate (minus is slower)" } },
-	{ "drum.Dcy1", { "EG の減衰 1 の速さ（− で長く伸びる）", "EG decay 1 rate (minus rings longer)" } },
-	{ "drum.Dcy2", { "EG の減衰 2 の速さ（− で長く伸びる）", "EG decay 2 rate (minus rings longer)" } },
-	{ "drum.EQ Lo", { "この鍵の EQ の低音の量。パートの EQ はドラムに掛からない", "This key's EQ low gain. The part EQ does not apply to drums" } },
-	{ "drum.EQ Hi", { "この鍵の EQ の高音の量", "This key's EQ high gain" } },
-	{ "drum.Lo Hz", { "この鍵の EQ の低音の周波数", "This key's EQ low frequency" } },
-	{ "drum.Hi Hz", { "この鍵の EQ の高音の周波数", "This key's EQ high frequency" } },
-	{ "drum.HPF", { "ハイパスの切る高さ。パートの HPF に足される", "High-pass cutoff, added to the part's HPF" } },
-	{ "drum.VelPit", { "強さで高さを変える深さ（絵には入らない）", "How much velocity changes the pitch (not in the picture)" } },
-	{ "drum.VelCut", { "強さで切る高さを変える深さ（絵には入らない）", "How much velocity changes the cutoff (not in the picture)" } },
-	{ "part.cutoff", { "フィルタのカットオフ（CC74）。音の明るさ", "Filter cutoff (CC74). Brightness." } },
+		"Variation send (CC94). Only used when the variation is connected as SYSTEM.",
+		"Посыл на Variation (CC94). Действует только при подключении в режиме SYSTEM." } },
+	{ "drum.Pitch", { "打の高さ（粗）。半音ずつ。0 が元の高さ", "The key's pitch, coarse, in semitones. 0 is the original pitch", "Грубая настройка высоты клавиши в полутонах. 0 — исходная высота." } },
+	{ "drum.Fine", { "打の高さ（細）。セントずつ", "The key's pitch, fine, in cents", "Точная настройка высоты клавиши в центах." } },
+	{ "drum.Level", { "打の音量", "The key's level", "Громкость клавиши ударных." } },
+	{ "drum.Alt", { "オルタネートグループ。同じ番号の打は互いを止める（ハイハットの開閉など）。Off は組なし", "Alternate group. Keys with the same number cut each other off (open and closed hi-hat). Off means none", "Группа взаимоисключения (Alternate Group): клавиши с одним номером глушат друг друга (например, открытый и закрытый хай-хэт). Off — без группы." } },
+	{ "drum.Pan", { "打のパン。Rnd は打つたびに位置が変わる", "The key's pan. Rnd moves it on every hit", "Панорама клавиши. Rnd меняет положение при каждом ударе." } },
+	{ "drum.Rev", { "リバーブへの送り。パートの送り（CC91）と掛け合わせる", "Send to reverb, multiplied by the part's send (CC91)", "Посыл на Reverb, умножается на общий посыл партии (CC91)." } },
+	{ "drum.Cho", { "コーラスへの送り。パートの送り（CC93）と掛け合わせる", "Send to chorus, multiplied by the part's send (CC93)", "Посыл на Chorus, умножается на общий посыл партии (CC93)." } },
+	{ "drum.Var", { "バリエーションへの送り", "Send to variation", "Посыл на Variation." } },
+	{ "drum.Assign", { "Single は同じ打が重なると前の音を止める。Multi は重ねて鳴らす", "Single stops the previous hit of the same key; Multi lets hits overlap", "Single обрывает предыдущий удар той же клавиши; Multi позволяет звукам накладываться." } },
+	{ "drum.RcvOff", { "ノートオフを受けるか。Off なら打ったら鳴りきる", "Whether note-off is received. Off lets each hit ring out", "Приём сообщений Note-Off. При Off удар звучит до полного затухания." } },
+	{ "drum.RcvOn", { "ノートオンを受けるか。Off ならこの鍵は鳴らない", "Whether note-on is received. Off silences this key", "Приём сообщений Note-On. При Off клавиша не звучит." } },
+
+	{ "drum.Cutoff", { "フィルタの切る高さ。この鍵の元の値からずらす（− で暗く）", "Filter cutoff, shifted from the key's own value (minus is darker)", "Сдвиг частоты Cutoff фильтра относительно исходного значения клавиши (минус делает звук глуше)." } },
+	{ "drum.Reso", { "フィルタの共振。この鍵の元の値からずらす", "Filter resonance, shifted from the key's own value", "Сдвиг Resonance фильтра относительно исходного значения клавиши." } },
+	{ "drum.Atk", { "EG の立ち上がりの速さ（− でゆっくり）", "EG attack rate (minus is slower)", "Скорость нарастания огибающей Attack EG (минус — медленнее)." } },
+	{ "drum.Dcy1", { "EG の減衰 1 の速さ（− で長く伸びる）", "EG decay 1 rate (minus rings longer)", "Скорость первого спада Decay 1 огибающей EG (минус — длиннее затухание)." } },
+	{ "drum.Dcy2", { "EG の減衰 2 の速さ（− で長く伸びる）", "EG decay 2 rate (minus rings longer)", "Скорость второго спада Decay 2 огибающей EG (минус — длиннее затухание)." } },
+	{ "drum.EQ Lo", { "この鍵の EQ の低音の量。パートの EQ はドラムに掛からない", "This key's EQ low gain. The part EQ does not apply to drums", "Усиление низких частот EQ для этой клавиши. Общий EQ партии на ударные не действует." } },
+	{ "drum.EQ Hi", { "この鍵の EQ の高音の量", "This key's EQ high gain", "Усиление высоких частот EQ для этой клавиши." } },
+	{ "drum.Lo Hz", { "この鍵の EQ の低音の周波数", "This key's EQ low frequency", "Частота нижней полосы EQ для этой клавиши." } },
+	{ "drum.Hi Hz", { "この鍵の EQ の高音の周波数", "This key's EQ high frequency", "Частота верхней полосы EQ для этой клавиши." } },
+	{ "drum.HPF", { "ハイパスの切る高さ。パートの HPF に足される", "High-pass cutoff, added to the part's HPF", "Частота среза HPF, суммируется с общим HPF партии." } },
+	{ "drum.VelPit", { "強さで高さを変える深さ（絵には入らない）", "How much velocity changes the pitch (not in the picture)", "Глубина влияния Velocity на высоту тона (на графике не отображается)." } },
+	{ "drum.VelCut", { "強さで切る高さを変える深さ（絵には入らない）", "How much velocity changes the cutoff (not in the picture)", "Глубина влияния Velocity на частоту Cutoff (на графике не отображается)." } },
+	{ "part.cutoff", { "フィルタのカットオフ（CC74）。音の明るさ", "Filter cutoff (CC74). Brightness.", "Частота среза фильтра Cutoff (CC74). Определяет яркость тембра." } },
 	{ "part.resonance", {
 		"フィルタのレゾナンス（CC71）。カットオフのあたりを強調する",
-		"Filter resonance (CC71). Emphasises the area around the cutoff." } },
+		"Filter resonance (CC71). Emphasises the area around the cutoff.",
+		"Резонанс фильтра Resonance (CC71). Подчёркивает частоты в области Cutoff." } },
 	{ "part.hpf_cutoff", {
 		"ハイパスフィルタのカットオフ。この高さより低い音を削る。＋で低音が減って軽く薄い音に。\n"
 		"音色の元の設定からのずらし量（+0 がそのまま）。レゾナンスは効かない",
 		"High-pass filter cutoff. Removes the sound below it; + thins out the low end.\n"
-		"An offset from the voice's own setting (+0 leaves it). Resonance does not apply to it." } },
+		"An offset from the voice's own setting (+0 leaves it). Resonance does not apply to it.",
+		"Частота среза фильтра высоких частот (HPF Cutoff): обрезает частоты ниже указанной; значение + ослабляет басы.\n"
+		"Задаётся как сдвиг относительно настроек тембра (+0 — без изменений). Resonance не применяется." } },
 	{ "part.peg_init_level", {
 		"ピッチ EG の出だしの音程。鍵盤を押した瞬間、本来の音程からどれだけずれた所から始まるか。\n"
 		"音色の元の設定からのずらし量",
 		"Pitch EG start level: how far from the true pitch a note starts when the key is pressed.\n"
-		"An offset from the voice's own setting." } },
+		"An offset from the voice's own setting.",
+		"Начальный уровень огибающей тона (Pitch EG Init Level): отклонение высоты в момент нажатия клавиши.\n"
+		"Задаётся как сдвиг относительно настроек тембра." } },
 	{ "part.peg_attack_time", {
 		"ピッチ EG のアタック。出だしの音程から本来の音程へたどり着くまでの時間",
-		"Pitch EG attack: how long the pitch takes to move from the start level to the true pitch." } },
+		"Pitch EG attack: how long the pitch takes to move from the start level to the true pitch.",
+		"Время атаки огибающей тона (Pitch EG Attack): за сколько высота переходит от начального уровня к основной ноте." } },
 	{ "part.peg_rel_level", {
 		"ピッチ EG のリリースレベル。鍵盤を離したあと、音程が最後に向かう先",
-		"Pitch EG release level: where the pitch heads after the key is released." } },
+		"Pitch EG release level: where the pitch heads after the key is released.",
+		"Конечный уровень огибающей тона (Pitch EG Release Level): куда уходит высота после отпускания клавиши." } },
 	{ "part.peg_rel_time", {
 		"ピッチ EG のリリース。鍵盤を離してから、リリースレベルの音程へ移るまでの時間",
-		"Pitch EG release time: how long the pitch takes to reach the release level after key-off." } },
+		"Pitch EG release time: how long the pitch takes to reach the release level after key-off.",
+		"Время затухания огибающей тона (Pitch EG Release Time): за сколько высота переходит к уровню Release после отпускания клавиши." } },
 	{ "part.vel_limit_low", {
 		"このパートが鳴る強さ（ベロシティ）の下限。これより弱く弾いた音は鳴らない",
-		"Lowest velocity this part plays. Softer notes are not played." } },
+		"Lowest velocity this part plays. Softer notes are not played.",
+		"Нижний предел силы нажатия (Velocity Limit Low): более тихие ноты эта партия не воспроизводит." } },
 	{ "part.vel_limit_high", {
 		"このパートが鳴る強さ（ベロシティ）の上限。これより強く弾いた音は鳴らない。\n"
 		"同じチャンネルの 2 つのパートで範囲を分けると、強さで音色を切り替えられる",
 		"Highest velocity this part plays. Harder notes are not played.\n"
-		"Splitting the range between two parts on the same channel switches voices by velocity." } },
+		"Splitting the range between two parts on the same channel switches voices by velocity.",
+		"Верхний предел силы нажатия (Velocity Limit High): более громкие ноты эта партия не воспроизводит.\n"
+		"Разделив диапазоны между двумя партиями на одном канале, можно переключать тембры силой удара." } },
 	{ "part.ac1_cc", {
 		"AC1 に使うコントロールチェンジの番号（0-95）。下の AC1 の効き先がこの CC で動く",
-		"Control change number used as AC1 (0-95). The AC1 settings below respond to it." } },
+		"Control change number used as AC1 (0-95). The AC1 settings below respond to it.",
+		"Номер контроллера Control Change для AC1 (0–95). Назначения AC1 ниже реагируют на этот CC." } },
 	{ "part.ac2_cc", {
 		"AC2 に使うコントロールチェンジの番号（0-95）。下の AC2 の効き先がこの CC で動く",
-		"Control change number used as AC2 (0-95). The AC2 settings below respond to it." } },
+		"Control change number used as AC2 (0-95). The AC2 settings below respond to it.",
+		"Номер контроллера Control Change для AC2 (0–95). Назначения AC2 ниже реагируют на этот CC." } },
 	{ "part.porta_switch", {
 		"ポルタメント（CC65）。ON で、次の音へ音程が滑らかに移る。ドラムのパートでは使えない",
-		"Portamento (CC65). When ON, the pitch glides into the next note. Not available on drum parts." } },
+		"Portamento (CC65). When ON, the pitch glides into the next note. Not available on drum parts.",
+		"Portamento (CC65): при значении ON высота плавно скользит к следующей ноте. Не работает в партиях ударных." } },
 	{ "part.porta_time", {
 		"ポルタメントの時間（CC5）。大きいほどゆっくり滑る",
-		"Portamento time (CC5). Higher values glide more slowly." } },
+		"Portamento time (CC5). Higher values glide more slowly.",
+		"Время Portamento (CC5): чем выше значение, тем медленнее скольжение." } },
 	{ "part.attack", {
 		"アタック（CC73）。鍵盤を押してから音が立ち上がるまでの速さ。−で速く、＋でゆっくり",
-		"Attack (CC73). How fast the sound rises after a key is pressed. - is faster, + is slower." } },
+		"Attack (CC73). How fast the sound rises after a key is pressed. - is faster, + is slower.",
+		"Attack (CC73): скорость нарастания звука после нажатия клавиши (- быстрее, + медленнее)." } },
 	{ "part.decay", {
 		"ディケイ（CC75）。立ち上がったあと、伸ばしている音の大きさへ落ち着くまでの速さ",
-		"Decay (CC75). How fast the sound settles after the attack." } },
+		"Decay (CC75). How fast the sound settles after the attack.",
+		"Decay (CC75): скорость спада звука после фазы Attack до уровня удержания." } },
 	{ "part.release", {
 		"リリース（CC72）。鍵盤を離してから音が消えるまでの長さ",
-		"Release (CC72). How long the sound takes to fade after the key is released." } },
-	{ "part.vib_rate", { "ビブラートの速さ", "Vibrato speed." } },
+		"Release (CC72). How long the sound takes to fade after the key is released.",
+		"Release (CC72): длительность затухания звука после отпускания клавиши." } },
+	{ "part.vib_rate", { "ビブラートの速さ", "Vibrato speed.", "Скорость вибрато (Vibrato Rate)." } },
 	{ "part.eq_bass_gain", { "パートの EQ の低音のゲイン（±12 の目盛り）。フィルタのすぐ後ろ、声ごとに掛かる（インサーションより前）。"
 	                         "実機でも効き方は ±2.4 dB ほどと小さい（2026-09-17 に実機と比べて確かめた）",
 	                         "Part EQ bass gain (±12 steps). Applied per voice right after the filter (before insertion effects). "
-	                         "The real unit only moves about ±2.4 dB (checked against hardware)." } },
+	                         "The real unit only moves about ±2.4 dB (checked against hardware).",
+	                         "Усиление низких частот EQ партии (±12 шагов). Применяется для каждого голоса сразу после фильтра (до Insertion-эффектов). "
+	                         "В реальном аппарате глубина регулировки составляет около ±2,4 дБ (проверено на железе)." } },
 	{ "part.eq_treble_gain", { "パートの EQ の高音のゲイン（±12 の目盛り）。フィルタのすぐ後ろ、声ごとに掛かる（インサーションより前）。"
 	                           "実機でも効き方は ±2.4 dB ほどと小さい",
-	                           "Part EQ treble gain (±12 steps). Applied per voice right after the filter. The real unit only moves about ±2.4 dB." } },
-	{ "part.eq_bass_freq", { "パートの EQ の低音の周波数（32 Hz-2 kHz）。これより下を上げ下げする", "Part EQ bass shelf frequency (32 Hz-2 kHz)." } },
-	{ "part.eq_treble_freq", { "パートの EQ の高音の周波数（500 Hz-16 kHz）。これより上を上げ下げする", "Part EQ treble shelf frequency (500 Hz-16 kHz)." } },
+	                           "Part EQ treble gain (±12 steps). Applied per voice right after the filter. The real unit only moves about ±2.4 dB.",
+	                           "Усиление высоких частот EQ партии (±12 шагов). Применяется сразу после фильтра. В реальном аппарате глубина регулировки составляет около ±2,4 дБ." } },
+	{ "part.eq_bass_freq", { "パートの EQ の低音の周波数（32 Hz-2 kHz）。これより下を上げ下げする", "Part EQ bass shelf frequency (32 Hz-2 kHz).", "Частота нижней полосы EQ партии (32 Гц – 2 кГц)." } },
+	{ "part.eq_treble_freq", { "パートの EQ の高音の周波数（500 Hz-16 kHz）。これより上を上げ下げする", "Part EQ treble shelf frequency (500 Hz-16 kHz).", "Частота верхней полосы EQ партии (500 Гц – 16 кГц)." } },
 	{ "part.vib_depth", { "ビブラートの深さ（音色自身の揺れを深くする）。モジュレーションホイールなどの揺れとは足し合わさず、深いほうが効く",
-	                      "Vibrato depth (the voice's own vibrato). It does not add to the vibrato from the mod wheel etc.; the deeper one wins." } },
-	{ "part.vib_delay", { "弾いてからビブラートが掛かり始めるまでの時間", "Time before the vibrato starts." } },
-	{ "part.note_shift", { "音程を半音単位でずらす（移調）", "Transposes the part in semitones." } },
-	{ "part.detune", { "音程をわずかにずらす（音の厚みを出すときなど）", "Fine pitch offset, e.g. to thicken the sound." } },
+	                      "Vibrato depth (the voice's own vibrato). It does not add to the vibrato from the mod wheel etc.; the deeper one wins.",
+	                      "Глубина собственного вибрато тембра (Vibrato Depth). Не суммируется с вибрато от колеса модуляции — действует большее из двух." } },
+	{ "part.vib_delay", { "弾いてからビブラートが掛かり始めるまでの時間", "Time before the vibrato starts.", "Задержка перед началом вибрато (Vibrato Delay)." } },
+	{ "part.note_shift", { "音程を半音単位でずらす（移調）", "Transposes the part in semitones.", "Транспонирование партии в полутонах (Note Shift)." } },
+	{ "part.detune", { "音程をわずかにずらす（音の厚みを出すときなど）", "Fine pitch offset, e.g. to thicken the sound.", "Тонкая расстройка высоты тона (Detune), например для уплотнения звука." } },
 	{ "part.rcv_channel", {
 		"このパートが受ける MIDI チャンネル。A1-A16 は IN A、B1-B16 は IN B",
-		"MIDI channel this part receives. A1-A16 are IN A, B1-B16 are IN B." } },
+		"MIDI channel this part receives. A1-A16 are IN A, B1-B16 are IN B.",
+		"Канал приёма MIDI для этой партии: A1–A16 — вход IN A, B1–B16 — вход IN B." } },
 	{ "part.mono_poly", {
 		"POLY は和音が鳴る。MONO は 1 音ずつ（前の音を切って次の音）",
-		"POLY plays chords. MONO plays one note at a time." } },
+		"POLY plays chords. MONO plays one note at a time.",
+		"POLY — полифонический режим (аккорды). MONO — одноголосный режим (одна нота за раз)." } },
 	{ "part.mode", {
 		"NORMAL は普通の楽器。DRUM 系はドラムセットとして鳴らす",
-		"NORMAL is a regular instrument. The DRUM modes play a drum kit." } },
+		"NORMAL is a regular instrument. The DRUM modes play a drum kit.",
+		"NORMAL — обычный мелодический инструмент. Режимы DRUM воспроизводят набор ударных." } },
 	{ "part.element_reserve", {
 		"このパートのために取っておく同時発音数。音が途切れるパートで増やす",
-		"Voices reserved for this part. Raise it if notes on this part get cut off." } },
-	{ "part.program", { "音色の番号（プログラムチェンジ）", "Voice number (program change)." } },
+		"Voices reserved for this part. Raise it if notes on this part get cut off.",
+		"Число голосов, зарезервированных за этой партией. Увеличьте, если ноты этой партии обрываются." } },
+	{ "part.program", { "音色の番号（プログラムチェンジ）", "Voice number (program change).", "Номер тембра (Program Change)." } },
 	{ "part.bank_msb", {
 		"音色の組（バンク）の上の桁。0 が普通、64 が効果音、127 がドラム",
-		"Bank select MSB. 0 is normal, 64 sound effects, 127 drum kits." } },
+		"Bank select MSB. 0 is normal, 64 sound effects, 127 drum kits.",
+		"Старший байт выбора банка (Bank Select MSB): 0 — обычные тембры, 64 — спецэффекты, 127 — ударные." } },
 	{ "part.bank_lsb", {
 		"音色の組（バンク）の下の桁。同じ番号の音色の別版を選ぶ",
-		"Bank select LSB. Picks variations of the same voice number." } },
+		"Bank select LSB. Picks variations of the same voice number.",
+		"Младший байт выбора банка (Bank Select LSB): выбор вариаций тембра с тем же номером программы." } },
 };
 
 bool  g_help = true;
-float g_zoom = 0.625f;                 // 一覧の表示の大きさ
-float g_shapes_zoom = 0.6f;            // パートの音色の窓の表示の大きさ
-float g_master_zoom = 0.8f;            // マスターの窓の表示の大きさ
-unsigned g_shapes_knobs = 0;           // 音色の窓の区画ごとに「つまみで触る」か（ビットごと）
+float g_zoom = 0.625f;                 // Масштаб окна обзора
+float g_shapes_zoom = 0.6f;            // Масштаб окна параметров тембра партии
+float g_master_zoom = 0.8f;            // Масштаб окна общих настроек (Master)
+unsigned g_shapes_knobs = 0;           // Битовая маска использования ручек вместо ползунков по секциям окна тембра
 bool  g_loaded = false;
 
-// Windows: %LOCALAPPDATA%\S-MU2000\editor.ini -- the same place gui.ini lives
-// (compat/paths.h), which is what the macOS side used to lack a path for
+// Windows: %LOCALAPPDATA%\S-MU2000\editor.ini — там же, где хранится gui.ini
+// (compat/paths.h), для чего раньше на стороне macOS не хватало пути
 std::string settings_file()
 {
 	const std::string dir = smu2000::config_dir();
@@ -1875,7 +1962,7 @@ void load_settings()
 		else if (!std::strncmp(line, "master_zoom=", 12))
 			g_master_zoom = std::clamp(float(std::atof(line + 12)), 0.4f, 1.5f);
 		else if (!std::strncmp(line, "lang=", 5))
-			ui::apply_ini_lang(line + 5);   // --lang が勝つ（ui/lang.h）
+			ui::apply_ini_lang(line + 5);   // Параметр --lang имеет приоритет (ui/lang.h)
 	}
 	std::fclose(f);
 }
@@ -1887,8 +1974,8 @@ void save_settings()
 		return;
 	smu2000::ensure_dir(path.substr(0, path.find_last_of("\\/")));
 	if (FILE *f = std::fopen(path.c_str(), "wb")) {
-		// **試聴の鍵は覚えない**（開き直すと印は無し）。古い editor.ini に
-		// 残っている audition_note= の行は、読まないので消えていく
+		// Клавиши прослушивания не сохраняются (при повторном открытии отметки сбрасываются).
+		// Строка audition_note= из старых версий editor.ini больше не читается и постепенно исчезает
 		std::fprintf(f, "help=%d\nlang=%s\noverview_zoom=%.3f\nshapes_zoom=%.3f\nmaster_zoom=%.3f\nshapes_knobs=%u\n",
 		             g_help ? 1 : 0, ui::lang_code(ui::get_lang()), g_zoom, g_shapes_zoom, g_master_zoom,
 		             g_shapes_knobs);
@@ -1902,29 +1989,32 @@ void ensure_loaded()
 		load_settings();
 }
 
-// 操作の源（モジュレーションホイール・ピッチベンド・アフタータッチ・AC1・AC2）ごとに 6 つずつ並ぶ
-// 「効き先」の説明は、源と効き先の 2 つの表から組み立てる（part.ac1_filter なら AC1 × フィルタ）
+// Для каждого источника модуляции (колесо модуляции, Pitch Bend, Aftertouch, AC1, AC2) заданы 6 назначений.
+// Описание собирается из двух таблиц — источника и цели (например, part.ac1_filter = AC1 × фильтр)
 const char *source_help(const char *name)
 {
-	struct part_of { const char *key; const char *ja; const char *en; };
+	struct part_of { const char *key; const char *ja; const char *en; const char *ru; };
 	static const part_of SOURCES[] = {
-		{ "part.mw_",   "モジュレーションホイール（CC1）", "The modulation wheel (CC1)" },
-		{ "part.bend_", "ピッチベンド",                     "Pitch bend" },
+		{ "part.mw_",   "モジュレーションホイール（CC1）", "The modulation wheel (CC1)", "Колесо модуляции (Modulation Wheel, CC1)" },
+		{ "part.bend_", "ピッチベンド",                     "Pitch bend", "Колесо Pitch Bend" },
 		{ "part.cat_",  "チャンネルアフタータッチ（鍵盤を押し込む強さ。チャンネルに 1 つ）",
-		                "Channel aftertouch (pressure on the keys, one value per channel)" },
-		{ "part.pat_",  "ポリアフタータッチ（鍵ごとの押し込む強さ）", "Polyphonic aftertouch (pressure per key)" },
-		{ "part.ac1_",  "AC1（AC1 CC No で決めたコントロールチェンジ）", "AC1 (the control change chosen by AC1 CC No)" },
-		{ "part.ac2_",  "AC2（AC2 CC No で決めたコントロールチェンジ）", "AC2 (the control change chosen by AC2 CC No)" },
+		                "Channel aftertouch (pressure on the keys, one value per channel)",
+		                "Канальное послекасание (Channel Aftertouch — давление на клавиши, одно значение на канал)" },
+		{ "part.pat_",  "ポリアフタータッチ（鍵ごとの押し込む強さ）", "Polyphonic aftertouch (pressure per key)", "Полифоническое послекасание (Polyphonic Aftertouch — давление на каждую клавишу отдельно)" },
+		{ "part.ac1_",  "AC1（AC1 CC No で決めたコントロールチェンジ）", "AC1 (the control change chosen by AC1 CC No)", "AC1 (контроллер Control Change, выбранный в AC1 CC No)" },
+		{ "part.ac2_",  "AC2（AC2 CC No で決めたコントロールチェンジ）", "AC2 (the control change chosen by AC2 CC No)", "AC2 (контроллер Control Change, выбранный в AC2 CC No)" },
 	};
 	static const part_of TARGETS[] = {
-		{ "pitch",    "で音程を動かす幅。±24 半音", " moves the pitch by this many semitones (±24)." },
+		{ "pitch",    "で音程を動かす幅。±24 半音", " moves the pitch by this many semitones (±24).", " изменяет высоту тона на указанное число полутонов (±24)." },
 		{ "filter",   "でフィルタのカットオフを動かす量。＋なら上げるほど開き、−なら上げるほど閉じる",
-		              " moves the filter cutoff by this much. With + raising it opens the filter, with - it closes it." },
-		{ "amp",      "で音量を動かす量。＋なら上げるほど大きく、−なら上げるほど小さく", " changes the volume by this much. With + raising it gets louder, with - quieter." },
+		              " moves the filter cutoff by this much. With + raising it opens the filter, with - it closes it.",
+		              " сдвигает частоту Cutoff фильтра: значение + открывает фильтр, значение − закрывает его." },
+		{ "amp",      "で音量を動かす量。＋なら上げるほど大きく、−なら上げるほど小さく", " changes the volume by this much. With + raising it gets louder, with - quieter.", " изменяет громкость: значение + делает звук громче, значение − тише." },
 		{ "lfo_pmod", "でビブラート（音程の揺れ）を深くする量。音色のビブラート（Vib Depth を含む）とは足し合わさず、深いほうが効く",
-		              " adds this much vibrato (pitch wobble). It does not add to the voice's own vibrato (including Vib Depth); the deeper one wins." },
-		{ "lfo_fmod", "でフィルタの揺れ（ワウ）を深くする量", " adds this much filter wobble." },
-		{ "lfo_amod", "でトレモロ（音量の揺れ）を深くする量", " adds this much tremolo (volume wobble)." },
+		              " adds this much vibrato (pitch wobble). It does not add to the voice's own vibrato (including Vib Depth); the deeper one wins.",
+		              " добавляет глубину вибрато (модуляции высоты). Не суммируется с собственным вибрато тембра (включая Vib Depth) — действует большее значение." },
+		{ "lfo_fmod", "でフィルタの揺れ（ワウ）を深くする量", " adds this much filter wobble.", " добавляет глубину модуляции фильтра (эффект Wah)." },
+		{ "lfo_amod", "でトレモロ（音量の揺れ）を深くする量", " adds this much tremolo (volume wobble).", " добавляет глубину тремоло (модуляции громкости)." },
 	};
 	static std::string text;
 	for (const part_of &s : SOURCES) {
@@ -1933,7 +2023,10 @@ const char *source_help(const char *name)
 			continue;
 		for (const part_of &t : TARGETS)
 			if (!std::strcmp(name + n, t.key)) {
-				text = ui::show_english() ? std::string(s.en) + t.en : std::string(s.ja) + t.ja;
+				const ui::lang l = ui::get_lang();
+				text = (l == ui::lang::ru) ? (std::string(s.ru) + t.ru)
+				     : (l == ui::lang::ja) ? (std::string(s.ja) + t.ja)
+				                           : (std::string(s.en) + t.en);
 				return text.c_str();
 			}
 	}
@@ -1949,7 +2042,7 @@ const char *find_help(const char *name)
 	return source_help(name);
 }
 
-} // namespace
+} // конец безымянного пространства имён
 
 int help_lang()
 {
@@ -2014,7 +2107,7 @@ void set_shapes_zoom(float zoom)
 	}
 }
 
-// 試聴の鍵の印。**覚えない**ので ensure_loaded も save_settings も要らない
+// Отметки клавиш для прослушивания не сохраняются на диск, поэтому ensure_loaded и save_settings не нужны
 bool audition_key(int part, int note)
 {
 	if (part < 0 || part >= AUDITION_PARTS || note < 0 || note > 127)
@@ -2068,7 +2161,7 @@ void help_tip(const char *name)
 		return;
 	if (const char *t = find_help(name)) {
 		if (g_hint_bar) {
-			// 説明の帯のある窓では帯へ。1 行目に XG の正式名（あれば）
+			// В окнах со строкой подсказок выводим туда; в первой строке — официальное имя XG (если есть)
 			const std::string on = official_name(name);
 			g_hint = on.empty() ? std::string(t) : on + "\n" + t;
 		}
@@ -2079,7 +2172,7 @@ void help_tip(const char *name)
 
 std::string official_name(const char *key)
 {
-	// XG の仕様書のパラメータ名（パートの番地 08 pp xx の表の名前）
+	// Названия параметров из спецификации XG (таблица адресов 08 pp xx для партий)
 	static const std::pair<const char *, const char *> NAMES[] = {
 		{ "part.element_reserve", "ELEMENT RESERVE" }, { "part.bank_msb", "BANK SELECT MSB" },
 		{ "part.bank_lsb", "BANK SELECT LSB" }, { "part.program", "PROGRAM NUMBER" },
@@ -2102,7 +2195,7 @@ std::string official_name(const char *key)
 		{ "part.hpf_cutoff", "HPF CUTOFF FREQUENCY" }, { "part.eq_bass_gain", "EQ BASS GAIN" },
 		{ "part.eq_treble_gain", "EQ TREBLE GAIN" }, { "part.eq_bass_freq", "EQ BASS FREQUENCY" },
 		{ "part.eq_treble_freq", "EQ TREBLE FREQUENCY" },
-		// エフェクト（02 01 xx・03 0n xx の表の名前）
+		// Эффекты (таблицы адресов 02 01 xx и 03 0n xx)
 		{ "reverb.type", "REVERB TYPE" }, { "reverb.return", "REVERB RETURN" }, { "reverb.pan", "REVERB PAN" },
 		{ "chorus.type", "CHORUS TYPE" }, { "chorus.return", "CHORUS RETURN" }, { "chorus.pan", "CHORUS PAN" },
 		{ "chorus.to_reverb", "SEND CHORUS TO REVERB" },
@@ -2115,7 +2208,7 @@ std::string official_name(const char *key)
 		{ "insertion1.part", "INSERTION1 PART" }, { "insertion2.part", "INSERTION2 PART" },
 		{ "insertion3.part", "INSERTION3 PART" }, { "insertion4.part", "INSERTION4 PART" },
 	};
-	// 操作子 × 行き先の 36 個は形がそろっている（MW LFO PMOD DEPTH など）
+	// 36 комбинаций «источник × назначение» имеют единый шаблон (MW LFO PMOD DEPTH и т. п.)
 	static const std::pair<const char *, const char *> SRC[] = {
 		{ "part.mw_", "MW" }, { "part.bend_", "BEND" }, { "part.cat_", "CAT" },
 		{ "part.pat_", "PAT" }, { "part.ac1_", "AC1" }, { "part.ac2_", "AC2" },
@@ -2139,7 +2232,7 @@ std::string official_name(const char *key)
 		}
 	if (name.empty())
 		return std::string();
-	// 番地も添える（08 pp 20 のように。pp はパート）
+	// Добавляем шестнадцатеричный адрес (например, 08 pp 20, где pp — номер партии)
 	if (const xg::param *p = xg::find(key)) {
 		char b[24];
 		if (p->where == xg::area::part)
@@ -2176,5 +2269,5 @@ void headers_with_help(int columns, const char *const *keys)
 	}
 }
 
-} // namespace xgui
-} // namespace ui
+} // конец пространства имён xgui
+} // конец пространства имён ui
