@@ -130,7 +130,7 @@ jobs:
       - name: Build SDL3 (release)
         run: |
           test -f ~/sdl3-release/lib/libSDL3.so -o -f ~/sdl3/lib/x86_64-linux-gnu/libSDL3.so && exit 0
-          git clone --depth 1 --branch release-3.4.16 https://github.com /libsdl-org/SDL /tmp/SDL
+          git clone --depth 1 --branch release-3.4.16 https://github.com/libsdl-org/SDL /tmp/SDL
           cmake -S /tmp/SDL -B /tmp/SDL/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=$HOME/sdl3-release \
             -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
