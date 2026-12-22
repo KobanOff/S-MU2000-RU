@@ -1,37 +1,36 @@
 // license:BSD-3-Clause
 //
-// The UI language, shared by the panel strings (ui/texts.h) and the
-// ImGui help texts (ui/xg_ui.cpp).
+// Язык пользовательского интерфейса, общий для строк панелей (ui/texts.h)
+// и текстов справки ImGui (ui/xg_ui.cpp).
 //
-// One code per language, chosen once at startup. Precedence:
+// На каждый язык приходится один код, выбираемый один раз при запуске. Приоритет:
 //
-//   1. --lang <code> on the command line (pinned: editor.ini cannot win)
-//   2. lang= in editor.ini (the help combo writes it back, so the choice
-//      sticks; see xgui::help_checkbox)
-//   3. the locale: Japanese when LC_ALL/LC_MESSAGES/LANG/LANGUAGE says ja,
-//      English otherwise. Where the environment is mute, the OS is asked:
-//      GetUserDefaultLocaleName on Windows, CFLocale on macOS (Finder-
-//      launched apps have no LANG). Plain Unix has no such store -- env
-//      vars are the native mechanism there (SDL's Unix locale backend reads
-//      LANG/LANGUAGE only, so SDL would add nothing and would drag an SDL
-//      link into the headless plug-ins and offline tools).
+//   1. Параметр командной строки --lang <код> (закрепляется: editor.ini не может его перекрыть)
+//   2. Строка lang= в файле editor.ini (выпадающий список справки записывает её обратно,
+//      поэтому выбор сохраняется; см. xgui::help_checkbox)
+//   3. Системная локаль: японский, если LC_ALL/LC_MESSAGES/LANG/LANGUAGE указывают на ja,
+//      иначе английский (и другие добавленные языки). Если переменные окружения пусты,
+//      запрашивается ОС: GetUserDefaultLocaleName в Windows, CFLocale в macOS (у приложений,
+//      запущенных через Finder, нет переменной LANG). В обычном Unix такого хранилища нет —
+//      там родным механизмом служат переменные окружения (бэкенд локалей SDL в Unix читает
+//      только LANG/LANGUAGE, поэтому SDL ничего не даст и притянет зависимость от SDL
+//      в консольные плагины без интерфейса и автономные утилиты).
 //
-// Adding an OS locale provider: the backend reports its OS default locale
-// tag through lang_detail::os_locale_provider, registered before main()
-// (pc_window.cpp on Windows, pc_window_mac.mm on macOS). Linux registers
-// none: the env check below is its native path. Mapping a tag to our
-// tables stays here, so a new language never touches the backends.
+// Добавление провайдера локали ОС: бэкенд сообщает тег локали ОС по умолчанию через
+// lang_detail::os_locale_provider, регистрируемый до вызова main() (pc_window.cpp в Windows,
+// pc_window_mac.mm в macOS). В Linux провайдер не регистрируется: проверка переменных
+// окружения ниже является для него штатным путём. Сопоставление тега с нашими таблицами
+// остаётся здесь, поэтому добавление нового языка никогда не затрагивает бэкенды.
 //
-// Adding a language: append its code to LANG_CODES (and its display name to
-// LANG_NAMES at the same index), add src/ui/texts_<code>.h with the same
-// .field set, dispatch it in ui::texts(), extend the HELP tables in
-// xg_ui.cpp, then run python3 tools/check_texts.py. Recompiling is enough;
-// nothing is loaded at runtime.
+// Добавление языка: добавьте его код в LANG_CODES (и отображаемое имя в LANG_NAMES под тем же
+// индексом), добавьте src/ui/texts_<код>.h с тем же набором полей, подключите его в ui::texts(),
+// расширьте таблицы HELP в xg_ui.cpp, затем запустите python3 tools/check_texts.py.
+// Достаточно перекомпиляции; во время работы ничего с диска не загружается.
 //
-// Header-only on purpose, and dependency-free: no windows.h, no
-// CoreFoundation, no SDL in here -- every panel TU includes this, so the
-// platform headers stay in the platform files. No build file on any
-// platform needs a new source.
+// Файл намеренно сделан только заголовочным (header-only) и без внешних зависимостей:
+// здесь нет windows.h, CoreFoundation и SDL — этот файл подключает каждая единица трансляции
+// панелей, поэтому платформенные заголовки остаются в платформенных файлах. Ни одному
+// сборочному файлу ни на одной платформе не требуется новый исходник.
 
 #ifndef S_MU2000_UI_LANG_H
 #define S_MU2000_UI_LANG_H
@@ -48,16 +47,15 @@
 
 namespace ui {
 
-// THE list of UI languages: UI_LANG_LIST(X), one X(code, "name") per language.
-// It is generated (ui/lang_list.inc) from locale/languages.json by
-// tools/locale_tool.py; the enum, the codes, the display names, the count and
-// the texts() dispatch all derive from it. Adding a language is a folder under
-// locale/ and an entry in that file (locale/README.md), never an edit here.
+// ЕДИНЫЙ список языков интерфейса: UI_LANG_LIST(X), по одному X(код, "имя") на язык.
+// Он генерируется (ui/lang_list.inc) из locale/languages.json скриптом
+// tools/locale_tool.py; перечисление, коды, отображаемые имена, счётчик и диспетчеризация
+// texts() выводятся из него автоматически. Добавление языка — это папка в locale/ и запись
+// в том файле (см. locale/README.md), а не правка этого файла.
 //
-// English must stay listed: it is the fallback when the wanted language
-// has no table, and for every text a partial translation leaves out.
+// Английский язык должен оставаться в списке: он используется как запасной, если для нужного
+// языка нет таблицы, а также для любых строк, пропущенных при частичном переводе.
 #include "ui/lang_list.inc"
-
 enum class lang : int {
 #define X(code, name) code,
 	UI_LANG_LIST(X)
@@ -77,8 +75,8 @@ inline constexpr const char *LANG_NAMES[] = {
 inline constexpr int NLANG =
     int(sizeof(LANG_CODES) / sizeof(LANG_CODES[0]));
 
-// Primary-subtag match ("fr" for "fr_FR.UTF-8", "en-US", "LANGUAGE" lists
-// use their first entry here; callers split first). -1 when unlisted.
+// Поиск по основному подтегу ("fr" для "fr_FR.UTF-8", "en-US"; списки "LANGUAGE"
+// используют здесь свой первый элемент, вызывающий код разбивает их заранее). -1, если нет в списке.
 inline constexpr int find_lang_code(std::string_view code)
 {
 	for (int i = 0; i < NLANG; i++)
@@ -87,7 +85,7 @@ inline constexpr int find_lang_code(std::string_view code)
 	return -1;
 }
 
-// English is the fallback: it must be listed.
+// Английский язык используется как запасной: он обязан оставаться в списке.
 static_assert(find_lang_code("en") >= 0, "English must stay in UI_LANG_LIST");
 
 inline int lang_index(lang l) { return int(l); }
@@ -104,8 +102,8 @@ inline const char *lang_name(lang l)
 	return (i >= 0 && i < NLANG) ? LANG_NAMES[i] : LANG_NAMES[1];
 }
 
-// Strict match for --lang and editor.ini (a typo must stay visible, so no
-// prefix guessing here). False when the code names no listed language.
+// Строгое сопоставление для --lang и editor.ini (опечатка должна быть видна, поэтому
+// угадывание по префиксу здесь не применяется). Возвращает false, если код не найден.
 inline bool lang_try_parse(const char *code, lang &out)
 {
 	if (!code || !*code)
@@ -124,21 +122,21 @@ inline bool is_c_locale(const char *v)
 	return v && (!std::strcmp(v, "C") || !std::strcmp(v, "POSIX"));
 }
 
-// The OS default locale, as a tag ("ja-JP", "en-US", ...; "" when the OS
-// says nothing). One provider per platform, registered by that platform's
-// pc_window backend before main() runs:
+// Локаль ОС по умолчанию в виде тега ("ja-JP", "en-US", "ru-RU" и т. д.; "" если ОС
+// ничего не сообщает). По одному провайдеру на платформу, регистрируется бэкендом
+// pc_window этой платформы до вызова main():
 //
 //   Windows  src/ui/pc_window.cpp      GetUserDefaultLocaleName
-//   macOS    src/ui/pc_window_mac.mm   CFLocale (Finder apps have no LANG)
-//   Linux    none: env vars are the native mechanism (SDL's Unix locale
-//            backend reads LANG/LANGUAGE only, so SDL would add nothing
-//            while dragging an SDL link into headless plug-ins)
+//   macOS    src/ui/pc_window_mac.mm   CFLocale (у приложений из Finder нет переменной LANG)
+//   Linux    нет: штатным механизмом служат переменные окружения (бэкенд локалей SDL в Unix
+//            читает только LANG/LANGUAGE, поэтому SDL ничего не даст и притянет зависимость
+//            от SDL в консольные плагины без интерфейса)
 //
-// Binaries without a backend (offline tools such as render, which reach
-// texts() through bootcache.h/engine.h) simply have no provider and fall
-// back to env vars -- the sane mechanism for CLI batch tools. Same pattern
-// as pc_window::set_drop_handler: runtime registration, no build changes,
-// no link-time dependency. Exactly one backend per binary.
+// Исполняемые файлы без бэкенда (консольные утилиты вроде render, которые обращаются
+// к texts() через bootcache.h/engine.h) просто не имеют провайдера и используют переменные
+// окружения — стандартный механизм для CLI-утилит. Тот же шаблон, что и у
+// pc_window::set_drop_handler: регистрация во время выполнения, без правок сборочных файлов
+// и зависимостей компоновки. Строго один бэкенд на исполняемый файл.
 using os_locale_provider = std::string (*)();
 inline os_locale_provider &os_locale_provider_slot()
 {
@@ -149,39 +147,39 @@ inline void set_os_locale_provider(os_locale_provider p)
 {
 	os_locale_provider_slot() = p;
 }
-// Backends run this in a static initializer:
+// Бэкенды запускают это в статическом инициализаторе:
 // `static const os_locale_registrar r(query);`
 struct os_locale_registrar {
 	explicit os_locale_registrar(os_locale_provider p) { set_os_locale_provider(p); }
 };
 
-} // namespace lang_detail
+} // конец пространства имён lang_detail
 
-// The primary language subtag of a locale tag: "fr" for "fr_FR.UTF-8",
-// "ja" for "ja-JP" or "Japanese_Japan.932".
+// Основной языковой подтег тега локали: "fr" для "fr_FR.UTF-8",
+// "ja" для "ja-JP" или "Japanese_Japan.932", "ru" для "ru-RU" или "Russian_Russia.1251".
 inline std::string primary_subtag(const char *tag)
 {
 	if (!tag || !*tag)
 		return {};
 	if (!std::strncmp(tag, "Japanese", 8) || !std::strncmp(tag, "japanese", 8))
 		return "ja";
+	if (!std::strncmp(tag, "Russian", 7) || !std::strncmp(tag, "russian", 7))
+		return "ru";
 	std::string out;
 	for (const char *p = tag; *p; p++) {
 		if (*p == '_' || *p == '-' || *p == '.' || *p == '@')
 			break;
-		char c = *p;   // locale tags are ASCII; fold case by hand
+		char c = *p;   // Теги локали в ASCII; приводим к нижнему регистру вручную
 		if (c >= 'A' && c <= 'Z')
 			c += char('a' - 'A');
 		out += c;
 	}
 	return out;
 }
-
-// Japanese iff the locale lists it, English otherwise: every candidate
-// (each env var, then the OS provider) contributes its primary subtag, and
-// the first subtag naming a listed language wins. No language is special-
-// cased here, so a new UI_LANG_LIST entry is picked up with no code change;
-// an unlisted one (or unknown/empty/C) falls through to English.
+// Язык интерфейса определяется по локали: каждый кандидат (переменные окружения, затем
+// провайдер ОС) даёт свой основной подтег, и побеждает первый подтег, найденный в списке.
+// Ни один язык здесь не прописан жёстко, поэтому новая запись в UI_LANG_LIST подхватывается
+// автоматически; отсутствующий или неизвестный/пустой/C тег откатывается к английскому.
 inline lang locale_default_lang()
 {
 	const char *keys[] = { "LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE" };
@@ -189,7 +187,7 @@ inline lang locale_default_lang()
 		const char *v = std::getenv(k);
 		if (!v || !*v || lang_detail::is_c_locale(v))
 			continue;
-		// LANGUAGE may hold a colon list ("fr:ja"); try each entry in order.
+		// LANGUAGE может содержать список через двоеточие ("fr:ja"); проверяем по порядку.
 		const char *at = v;
 		for (;;) {
 			const char *colon = std::strchr(at, ':');
@@ -203,8 +201,8 @@ inline lang locale_default_lang()
 			at = colon + 1;
 		}
 	}
-	// The environment is mute (no LANG for Windows GUI processes or
-	// Finder-launched apps); ask the OS through the pc_window backend.
+	// Переменные окружения пусты (в GUI-процессах Windows и приложениях из Finder нет LANG);
+	// запрашиваем локаль ОС через бэкенд pc_window.
 	if (lang_detail::os_locale_provider_slot()) {
 		const int i = find_lang_code(
 		    primary_subtag(lang_detail::os_locale_provider_slot()().c_str()));
@@ -214,8 +212,8 @@ inline lang locale_default_lang()
 	return lang::en;
 }
 
-// editor.ini lives next to gui.ini (compat/paths.h); the help combo owns
-// the lang= line, this only reads it for startup resolution.
+// editor.ini находится рядом с gui.ini (compat/paths.h); выпадающий список справки
+// управляет строкой lang=, а эта функция только читает её при запуске.
 inline std::string editor_ini_path()
 {
 	const std::string dir = smu2000::config_dir();
@@ -244,7 +242,6 @@ inline bool editor_ini_lang(std::string &code_out)
 	std::fclose(f);
 	return found;
 }
-
 namespace lang_detail {
 
 inline lang &slot()
@@ -293,7 +290,7 @@ inline void resolve()
 	slot() = locale_default_lang();
 }
 
-} // namespace lang_detail
+} // конец пространства имён lang_detail
 
 inline lang get_lang()
 {
@@ -303,12 +300,11 @@ inline lang get_lang()
 
 inline int help_lang_index() { return int(get_lang()); }
 
-// English unless the language is Japanese: the fallback every bilingual
-// call site (help texts, tooltips) uses, so a future third language still
-// reads English rather than silently showing Japanese.
+// Английский язык используется, если не выбран японский: запасной вариант для двуязычных
+// мест (тексты справки, подсказки), чтобы будущие языки показывали английский, а не японский.
 inline bool show_english() { return get_lang() != lang::ja; }
 
-// A user or --lang choice: wins over editor.ini from now on.
+// Выбор пользователя или параметра --lang: с этого момента имеет приоритет над editor.ini.
 inline void set_lang(lang l)
 {
 	lang_detail::slot() = l;
@@ -316,10 +312,10 @@ inline void set_lang(lang l)
 	lang_detail::pinned() = true;
 }
 
-// True once --lang or the help combo has chosen (editor.ini must not win).
+// Возвращает true, если язык уже задан через --lang или список справки (editor.ini не должен его перезаписать).
 inline bool lang_pinned() { return lang_detail::pinned(); }
 
-// Apply an editor.ini lang= line unless --lang (or the combo) already chose.
+// Применяет строку lang= из editor.ini, если язык ещё не закреплён через --lang (или список в окне).
 inline void apply_ini_lang(const char *code)
 {
 	if (lang_pinned())
@@ -329,11 +325,11 @@ inline void apply_ini_lang(const char *code)
 		lang_detail::slot() = l;
 }
 
-// Remember --lang for the upcoming resolution (empty: no flag given) and
-// pin it: a forced language wins over editor.ini now and later (a later
-// editor.ini read must not flip a running session, which mixes snapshotted
-// window titles with repainted strings). Unknown codes warn and pin
-// nothing, falling back to ini, then locale.
+// Запоминает значение --lang для предстоящего определения языка (пусто, если флаг не передан)
+// и закрепляет его: принудительно заданный язык имеет приоритет над editor.ini сейчас и позже
+// (последующее чтение editor.ini не должно переключать язык в уже запущенной сессии, иначе
+// смешаются зафиксированные заголовки окон и перерисованные строки). Неизвестные коды выводят
+// предупреждение и ничего не закрепляют, откатываясь к ini, а затем к системной локали.
 inline void pin_flag_lang(const char *code)
 {
 	lang l = lang::en;
@@ -358,16 +354,16 @@ inline void pin_flag_lang(const char *code)
 	lang_detail::pinned() = true;
 }
 
-// Resolve the language from the parsed --lang value (empty: no flag given).
-// Called once in each main, right after the shared parser filled
-// tool_args::lang and before any texts() use. Precedence: --lang, then
-// lang= in editor.ini, then the locale.
+// Определяет язык из разобранного значения --lang (пусто, если флаг не передан).
+// Вызывается один раз в каждом main сразу после того, как общий парсер заполнил
+// tool_args::lang, и до любого обращения к texts(). Приоритет: --lang, затем
+// lang= в editor.ini, затем системная локаль.
 inline void init_lang(const char *flag_code_or_null)
 {
 	pin_flag_lang(flag_code_or_null);
 	(void)get_lang();
 }
 
-} // namespace ui
+} // конец пространства имён ui
 
 #endif // S_MU2000_UI_LANG_H
