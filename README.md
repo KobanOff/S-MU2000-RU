@@ -1,400 +1,275 @@
 # S-MU2000
 
-## [日本語版はこちら](README.ja.md)
+Программный тон-генератор, смоделированный на основе аппаратного синтезатора Yamaha MU2000 и предназначенный для использования в качестве плагина внутри DAW.
 
-A software tone generator modeled on the Yamaha MU2000, designed to be played as a plug-in inside a DAW.
+**[Попробуйте прямо в браузере!](https://github.io) _Примечание: требуются файлы ROM, извлечённые из вашего собственного устройства MU2000_.**
 
-**[Try it out in your browser!](https://tarboh.github.io/S-MU2000/) _Note: needs ROMs extracted from your own MU2000_.**
+![Скриншот](doc/mu_screenshot.png)
 
-![Screenshot](doc/mu_screenshot.png)
+**Текущее состояние: работает как VST3 / CLAP (Windows, [Linux](#сборка-на-linux)) и VST3 / Audio Unit (macOS), оснащён экраном передней панели в стиле реального устройства, а также редактором для управления мышью и клавиатурой.**
 
-**Current state: runs as VST3 / CLAP (Windows, [Linux](#building-on-linux)) and VST3 / Audio Unit (macOS), with a hardware-style front-panel screen plus a mouse-and-keyboard editor.**
+Проект разрабатывается открыто и находится в активной разработке. В X (Twitter) следите за тегом `#S_MU2000`.
 
+> Неофициальный проект, не связанный с компанией Yamaha. Yamaha, MU2000 и XG являются товарными знаками корпорации Yamaha.
 
-This project is developed in the open, work-in-progress and all. On X, follow `#S_MU2000`.
+## Данные, извлечённые из оборудования: не распространяйте и не публикуйте
 
-> An unofficial project, not affiliated with Yamaha. Yamaha, MU2000 and XG are trademarks of Yamaha Corporation.
+**В этом репозитории публикуется только исходный код — эмулятор и утилиты для извлечения ROM.**
+Он не содержит файлов ROM, волновых данных (waveform) или прошивок Yamaha — ни в самом репозитории, ни в релизах, и никогда не будет их содержать. Необходимые для запуска файлы ROM каждый пользователь должен **извлечь самостоятельно из своего собственного MU2000**.
 
-## Hardware-derived data: do not distribute or post
+Публикация исходного кода и распространение данных, снятых с оборудования, — **две разные вещи**; этот проект занимается только первым. Пользователей просят соблюдать следующие правила:
 
-**This repository publishes only source code — the emulator and the ROM-extraction tools.**
-It contains no Yamaha ROMs, waveform data, or firmware, in the repository or in any release,
-and it never will. The ROMs needed to run it must be **extracted by each user from their own MU2000**.
+* Не распространяйте дампы волновых ROM (wave ROM) или программных ROM (program ROM) где бы то ни было, включая GitHub.
+* Не прикрепляйте образы ROM, снятые с оборудования, в Issues, Pull Requests, Discussions, Releases или вложениях. Для отчётов об ошибках достаточно хешей, логов, MIDI-файлов и аудиозаписей.
+* Не распространяйте кастомные прошивки, созданные во время извлечения, модифицированные образы прошивок или кастомные файлы `.ydl` (утилиты-дамперы и т. п.). Все они содержат оригинальную прошивку Yamaha.
+* Скачивайте официальное обновление Yamaha (`mu2r1_uw.zip`) с официальной страницы загрузок Yamaha.
 
-Publishing source code and sharing data taken from the hardware are **two separate matters**;
-this project does only the former. Users are asked to do the following:
+Эти файлы, полученные с оборудования, рассматриваются отдельно от исходного кода S-MU2000 и не подпадают под действие раздела «Происхождение и лицензия» ниже.
+Оригинальная прошивка запускается без изменений, принимает MIDI-сообщения и генерирует звук. Качество звучания проверяется путём записи реального устройства по цифровому выходу S/PDIF и прямого пополосного сравнения с шагом в 1/3 октавы:
 
-* Do not redistribute dumped wave ROM or program ROM images anywhere, including GitHub.
-* Do not post hardware-derived ROM images in Issues, Pull Requests, Discussions, Releases,
-  or attachments. Hashes, logs, MIDI files, and recordings are enough for bug reports.
-* Do not distribute custom firmware created during extraction, modified firmware images,
-  or custom `.ydl` files (dumper tools, etc.). All of them contain genuine Yamaha firmware.
-* Obtain Yamaha's updater (`mu2r1_uw.zip`) from Yamaha's own download page.
+* 128 тембров GM из набора XG плюс 1225 остальных тембров XG (на нотах C2, C4, C6). На ноте C4 1109 из 1225 тембров совпадают с точностью до 1.5 дБ. Из оставшихся 116 тембров 60 дают примерно такую же погрешность при повторной записи одного и того же реального аппарата.
+* 100 перформансов в режиме Performance. Средняя разница по полосам составляет 0.61 дБ (повторяемость между двумя реальными устройствами — 0.22 дБ).
+* Все системные типы реверберации и хоруса, блок Variation в режиме посыла (send), контроллеры, NRPN для отдельных ударных инструментов, многополосный эквалайзер (Multi EQ) и алгоритмы вытеснения голосов (voice stealing) при превышении полифонии в 128 голосов.
 
-These hardware-derived files are handled separately from the S-MU2000 source code and are
-not covered by "Origins and license" below.
+Оставшиеся расхождения и ход их исследования зафиксированы в файле [doc/todo.md](doc/todo.md).
 
-The stock firmware runs as-is and receives MIDI to produce sound. Sound quality is checked by
-recording the real hardware over S/PDIF and comparing directly, band by band in 1/3-octave steps:
+В проект встроен JIT-компилятор (транслирующий инструкции SH2 и MEG в машинный код); на тестовой композиции со всеми 16 непрерывно звучащими партиями загрузка процессора составляет около 22% от реального времени (Ryzen 7 9700X, в среднем на блок). ЖК-дисплей отображает ровно то, что рисует прошивка, а кнопки и колесо ввода кликабельны.
 
-* XG's 128 GM voices plus 1225 other XG voices (at C2, C4, C6). At C4, 1109 of the 1225 voices
-  match within 1.5 dB. Of the remaining 116, 60 vary by about the same amount when the same
-  hardware unit is simply re-recorded.
-* 100 performances in Performance mode. Mean band difference 0.61 dB
-  (hardware-to-hardware repeatability is 0.22 dB).
-* All system reverb/chorus types, variation run as a send, controllers,
-  per-drum-instrument NRPN, multi EQ, and voice stealing past 128 voices.
+## Что это такое
 
-What still mismatches, and how it was investigated, is recorded in [doc/todo.md](doc/todo.md).
+Программа эмулирует внутреннюю архитектуру MU2000 (процессор SH7043 + два чипа тон-генератора SWP30) и запускает оригинальную прошивку без модификаций. Поскольку это точная эмуляция, как сами тембры, так и поведение устройства полностью соответствуют реальному железу.
 
-A JIT (translating SH2 and MEG instructions to machine code) is included; on a test song with
-all 16 parts playing continuously, CPU usage is about 22% of real time
-(Ryzen 7 9700X, average per block). The LCD shows exactly what the firmware draws,
-and the buttons and dial are clickable.
+MAME также умеет воспроизводить звук MU2000, но MAME ведёт собственный таймер и пытается догонять реальное время, поэтому при управлении из DAW или внешнего секвенсора накапливается задержка, пока звук не рассыпается (по замерам: средняя скорость падает ниже 100% даже при 177% свободной мощности процессора). Программный синтезатор работает от аудиобуфера хоста (DAW), поэтому подобная проблема исключена в принципе.
 
-## What this is
+Подробности описаны в [doc/design.md](doc/design.md). Оставшиеся задачи перечислены в порядке приоритета в [doc/todo.md](doc/todo.md).
 
-It emulates the MU2000's internals (SH7043 CPU + two SWP30 tone-generator chips) in software
-and runs the genuine firmware unmodified. Because it is an emulator, both the voices and the
-behavior come from the real hardware.
+## Файлы ROM
 
-MAME can also sound the MU2000, but MAME keeps its own clock and tries to catch up with real
-time, so driving it from a DAW or an external sequencer accumulates delay until it falls apart
-(measured: average speed stuck below 100% despite 177% of spare processing power).
-A soft synth is driven by the host's audio callback, so this problem cannot occur in principle.
+**Файлы ROM в комплект не входят.** Вы должны извлечь их из своего собственного синтезатора MU2000.
+Правила обращения с извлечёнными данными описаны выше в разделе [«Данные, извлечённые из оборудования: не распространяйте и не публикуйте»](#данные-извлечённые-из-оборудования-не-распространяйте-и-не-публикуйте).
 
-Details are in [doc/design.md](doc/design.md). What remains is listed in priority order in
-[doc/todo.md](doc/todo.md).
+| ROM | Содержимое |
+|-----|------------|
+| Program ROM | 4 МБ (прошивка модуля) |
+| Wave ROM | 32 МБ (данные тембров) |
 
-## ROMs
+**Инструкции и утилиты для извлечения находятся в папке [doc/dump/](doc/dump/).**
 
-**No ROMs are included.** You must extract them from your own MU2000.
-Handling of dumped data follows
-["Hardware-derived data: do not distribute or post"](#hardware-derived-data-do-not-distribute-or-post) above.
+Поместите следующие файлы в директорию `rom`:
 
-| ROM         | Contents             |
-|-------------|----------------------|
-| Program ROM | 4 MB (unit firmware) |
-| Wave ROM    | 32 MB (voice data)   |
+| Файл | Содержимое |
+|------|------------|
+| `mu2000_flash.bin` | 4 МБ программного ROM (как его видит процессор) |
+| `dump/xv364a0.ic49` и ещё 3 | Волновой ROM (Wave ROM), 8 МБ × 4 |
+| `standin/sin-table.bin` | Таблица синусов объёмом 64 КБ, используемая MEG |
 
-**Extraction steps and tools are in [doc/dump/](doc/dump/).**
+Графический интерфейс (GUI) и плагины ищут эту папку в одних и тех же местах (переменная окружения `S_MU2000_ROMS`, папка `roms` внутри директории настроек или указанный там файл `roms.txt`, папка рядом с самой программой и т. д.).
+**При запуске GUI без указания папки** (например, двойным кликом) программа проверяет эти пути, а если ничего не найдено — предлагает выбрать папку вручную и записывает путь в `roms.txt` в папке настроек, после чего и GUI, и плагины начинают находить ROM автоматически.
 
-Place the following in the `rom` directory:
+* Вам **не нужно снимать дамп программного ROM с устройства**. Его можно воссоздать из официального обновления Yamaha (`mu2r1_uw.zip`). Внутри него находится MIDI-файл с SysEx-сообщениями записи во флеш-память в чистом виде, из которых собирается образ, совпадающий по SHA1 с зарегистрированным в MAME.
+* Снятие волнового ROM занимает **около 36 минут по одному USB-кабелю**. Разборка корпуса и MIDI-интерфейс не требуются. Специальный дампер записывается только в область прошивки устройства и считывает данные через прямой доступ к волновой памяти чипа SWP30, передавая их по USB. Загрузчик (downloader) при этом не затрагивается, поэтому официальное обновление восстанавливает заводское состояние в любой момент (тем не менее перезапись прошивки выполняется на ваш страх и риск).
 
-| File                           | Contents                                |
-|--------------------------------|-----------------------------------------|
-| `mu2000_flash.bin`             | 4 MB program ROM (as seen from the CPU) |
-| `dump/xv364a0.ic49` and 3 more | Wave ROM, 8 MB × 4                      |
-| `standin/sin-table.bin`        | 64 KB sine table used by the MEG        |
+Также существует резервный способ через MIDI; дампы, полученные обоими способами, проверены и совпадают побайтово.
 
-The GUI and the plug-ins look for this directory in the same places (the `S_MU2000_ROMS` environment
-variable, the settings folder's `roms` or a `roms.txt` there naming the folder, next to the program, …).
-**Starting the GUI without a folder** (double-clicking it, say) searches those places, and if nothing is
-found it asks you to choose the folder and writes it to `roms.txt` in the settings folder, so from then on
-the GUI and the plug-ins both find the ROMs.
+**Без изменения прошивки:** веб-инструмент [mu-wave-romdumper](https://github.io) от shingo45endo считывает волновой ROM прямо из браузера по MIDI с помощью стандартных SysEx-сообщений, на которые отвечает штатная прошивка, поэтому в устройство ничего не записывается. Для этого требуется MIDI-интерфейс (In и Out) и около 4 часов времени. Это сторонний проект, который здесь на реальном железе не запускался, но при отправке тех же сообщений штатной прошивке внутри данного эмулятора возвращается побайтово идентичный wave ROM. Подробнее о сопоставлении файлов с форматом S-MU2000 см. в [doc/dump](doc/dump/README.en.md#without-changing-the-firmware).
 
-* You **don't need to dump the program ROM**. It can be reconstructed from Yamaha's published
-  updater (`mu2r1_uw.zip`). The contents are a MIDI file of Flash-write SysEx messages as-is,
-  which reassemble to the SHA1 registered in MAME.
-* The wave ROM takes **about 36 minutes over a single USB cable**. No disassembly and no MIDI
-  interface needed. A home-built dumper is written only into the unit's firmware area and reads
-  data via the SWP30's wave direct access, streaming it out over USB. The downloader is untouched,
-  so the official updater restores everything at any time (though rewriting firmware is at your own risk).
+## Начало работы
 
-A spare MIDI-based path also exists, and dumps from both paths have been verified
-byte-identical.
+См. руководство [doc/manual.en.md](doc/manual.en.md).
 
-**Without touching the firmware:** shingo45endo's
-[mu-wave-romdumper](https://shingo45endo.github.io/mu-wave-romdumper/) reads the wave ROM from a web
-page over MIDI, using SysEx messages the stock firmware already answers, so nothing is written to the
-unit. It needs a MIDI interface (In and Out) and about 4 hours. It is a separate project and has not
-been run on hardware here, but the same messages return the wave ROM byte for byte from the stock
-firmware running in this emulator. See [doc/dump](doc/dump/README.en.md#without-changing-the-firmware)
-for how its files map onto the ones S-MU2000 reads.
+В нём описано:
+- Что потребуется для запуска.
+- Как собрать проект из исходников.
+- Как воспроизводить композиции.
+- Как пользоваться графическим интерфейсом.
+- Как настроить работу в DAW.
 
-## Getting Started
+### Синтаксис командной строки
 
-See [doc/manual.en.md](doc/manual.en.md).
-Japanese: [doc/manual.md](doc/manual.md)
+    build/gui.exe    <папка rom> [--midi номер] [--midi-b/-c/-d номер]  Запуск с передней панелью устройства
+                     [--host-midi]                      Приём по DIN-портам (только A и B) вместо USB
+                     [--play song.mid]                  Воспроизвести MIDI-файл
+                     [--exclusive] [--audio имя] [--latency мс]  Вывод звука (см. раздел «Задержка» ниже)
+                     [--editor] [--list-window]         Запуск с открытыми окнами редактора для ПК
+                     [--factory] [--nomidi] [--fast-midi]
+    build/gui.exe    <папка rom> --lcd                  Запуск только с ЖК-экраном
+    build/gui.exe    --list                             Список доступных MIDI-входов/выходов и аудиовыходов
+    build/live.exe   <папка rom> [--midi номер] [--fast-midi]  Воспроизведение MIDI-входа без графического окна
+    build/live.exe   --list                             Список MIDI-входов
+    build/render.exe <папка rom> <MIDI> <выходной wav> [секунды]  Рендеринг MIDI-файла в WAV
+                     [--reset gm|gs|xg]                 Явно вставить сброс (Reset) в начале файла
+                     [--usb]                            Запуск на USB-портах с маршрутизацией портов 1–4 на A–D
+                     [--fast-midi]                      Передавать MIDI так быстро, как прошивка успевает читать
+                     [--card image.img] [--adc-in input.wav]  Вставить SmartMedia / подать сигнал на A/D INPUT
+                     [--sample-rate Гц] [--bit-depth 8|16|24|32]  Формат вывода (по умолчанию 44100 Гц, 16 бит; 32 — float)
+                     [--gain x] [--normalize]           Масштабировать уровень / нормализовать по полному диапазону
+                                                        Запустите утилиту без аргументов для полного списка опций
+    build/panel.exe  <папка rom> [--keys "play,edit"] [--list]  Управление панелью в текстовом режиме
+    build/boot.exe   <папка rom> [циклы]                Проверка загрузки прошивки
+    build/statetest.exe <папка rom> [MIDI]              Проверка точности сохранения/восстановления состояния
+    build/blocktime.exe <rom> <MIDI> <фреймы> [сек] [повторы]  Замер времени обработки одного блока
+    build/midisend.exe <MIDI-файл> [--port номер]       Потоковая передача на MIDI-выход в реальном времени
+    build/rec.exe    --list                             Список аудиовходов
+    build/rec.exe    <номер> <wav> <сек> [--send <номер> <MIDI>]  Запись реального оборудования
+### Полезные советы
 
-It explains:
-- What you need.
-- How to build the project.
-- How to play some songs.
-- How to use the GUI.
-- How to set it up with a DAW.
+**Для игры из внешнего секвенсора (например, Domino) см. [doc/domino.md](doc/domino.md).** Всё, что понадобится, — один виртуальный MIDI-кабель (loopMIDI).
+`gui.exe` позволяет выбирать входы и выходы **прямо во время работы с экрана** — нажмите на разъём `MIDI IN A` на панели или кликните правой кнопкой мыши и выберите Settings → MIDI.
 
+Доступно **4 входных порта, A–D** (партии 1–16, 17–32, 33–48, 49–64). Программа запускается в том же режиме, что и реальное устройство с переключателем HOST SELECT в положении USB, поэтому порты C и D (доступные на железе только по USB) также работают.
+С ключом `--host-midi` запуск происходит в режиме DIN-портов (A и B, 32 партии). У каждого порта также есть настраиваемый выход THRU. При работе через один вход отправка кабельного сообщения `F5 nn` (где nn = 1–4) направляет последующие сообщения на порты A–D (аналогично режиму TO HOST на MU128 и схожих моделях; реальный MU2000 игнорирует `F5`, отправленные по USB — см. [doc/dump/usb.md](doc/dump/usb.md)).
+Выбранные настройки сохраняются в `%LOCALAPPDATA%\S-MU2000\gui.ini`. Положение ручки VOLUME на панели также хранится там (на реальном аппарате это аналоговый регулятор вне памяти прошивки).
 
-### Command Syntax
+Помимо передней панели доступны окна управления мышью и клавиатурой (список партий, редактор, настройка инсерт-эффектов, тембры партий; клавиши F2 / F3 или правый клик мыши — см. [doc/pc-editor.md](doc/pc-editor.md)).
+Также работают слот SmartMedia и сэмплирование через вход A/D INPUT ([doc/gui.en.md](doc/gui.en.md)).
+MIDI-файлы можно просто перетаскивать в окно программы или запускать через `--play`.
 
-```
-build/gui.exe    <rom directory> [--midi number] [--midi-b/-c/-d number]  Play with a hardware-style panel
-                 [--host-midi]                      Receive on DIN ports (A and B only) instead of USB
-                 [--play song.mid]                  Play a MIDI file
-                 [--exclusive] [--audio name] [--latency ms]  Audio output (see "Latency" below)
-                 [--editor] [--list-window]         Start with the PC-operated windows open
-                 [--factory] [--nomidi] [--fast-midi]
-build/gui.exe    <rom directory> --lcd              Play with an LCD-only screen
-build/gui.exe    --list                             List MIDI inputs/outputs and audio outputs
-build/live.exe   <rom directory> [--midi number] [--fast-midi]  Play MIDI input with no screen
-build/live.exe   --list                             List MIDI inputs
-build/render.exe <rom directory> <MIDI> <output wav> [seconds]  Render a file to WAV
-                 [--reset gm|gs|xg]                 Explicitly insert a reset at the start
-                 [--usb]                            Start on USB ports, routing song ports 1-4 to A-D
-                 [--fast-midi]                      Deliver MIDI as fast as the firmware can read
-                 [--card image.img] [--adc-in input.wav]  Insert SmartMedia / feed A/D INPUT
-                 [--sample-rate Hz] [--bit-depth 8|16|24|32]  Output format (default 44100 Hz, 16-bit; 32 is float)
-                 [--gain x] [--normalize]           Scale the level / use the full range
-                                                    Run a tool with no arguments for the full list of options;
-                                                    add -jp for messages in Japanese
-build/panel.exe  <rom directory> [--keys "play,edit"] [--list]  Drive the panel as text only
-build/boot.exe   <rom directory> [cycles]           Boot check
-build/statetest.exe <rom directory> [MIDI]          Check that state save/restore is exact
-build/blocktime.exe <rom> <MIDI> <frames> [sec] [reps]  Measure time per block
-build/midisend.exe <MIDI file> [--port number]      Stream to a MIDI output in real time
-build/rec.exe    --list                             List audio inputs
-build/rec.exe    <number> <wav> <sec> [--send <number> <MIDI>]  Record the real hardware
-```
+**Настройки MU2000 сохраняются после выключения питания.** Энергонезависимая память (RAM с батарейным питанием), как в реальном синтезаторе, сохраняется утилитами `gui` и `live` при выходе в папку `%LOCALAPPDATA%\S-MU2000\nvram\` и загружается при следующем запуске. Системные настройки Utility, а также общая громкость XG сохраняются (так устроена оригинальная прошивка). Плагины (VST3 / CLAP / AU) только **читают** эту область: при добавлении в проект они стартуют с настройками, сделанными в gui / live (изменения внутри самого плагина сохраняются в проекте DAW). Чтобы вернуть заводские настройки, запустите программу с ключом `--factory`, откройте меню POWER на панели и выберите Factory reset, либо просто удалите файлы в этой папке.
 
-### Tips
+Содержимое экранов описано в [doc/gui.en.md](doc/gui.en.md). Доступны 3 основных представления.
+**Оформление передней панели можно править без перерисовки графики** — координаты и цвета вынесены в текстовый файл `panel.txt` ([doc/panel-editing.md](doc/panel-editing.md)).
 
-**To play it from an external sequencer such as Domino, see
-[doc/domino.md](doc/domino.md).** All you need is one virtual MIDI cable (loopMIDI).
-`gui.exe` lets you pick inputs and outputs **while running, from the screen** —
-press the panel's `MIDI IN A` jack, or right-click and choose Settings → MIDI.
+* **Panel** … физическая передняя панель (ЖК-экран, 35 кнопок, большое колесо ввода)
+* **Editor** … в стиле редактора SOL2: фильтр, огибающая EG, посылы на эффекты и тембры по каждой партии
+* **Effects** … реверберация / хорус / вариация плюс 2 системы инсерт-эффектов (адреса проверены замерами на железе — [doc/effects.md](doc/effects.md))
 
-Inputs are **4 ports, A–D** (parts 1–16, 17–32, 33–48, 49–64). It starts in the same shape as
-the real hardware with HOST SELECT set to USB, so C and D — USB-only on the hardware — work too.
-With `--host-midi` it starts on the DIN ports (A and B, 32 parts). Each port also has a selectable
-THRU output. From a single input, sending the cable message `F5 nn` (nn = 1–4) routes subsequent
-messages to ports A–D (same convention as TO HOST on the MU128 and similar units.
-The real MU2000 ignores `F5` sent over USB. [doc/dump/usb.md](doc/dump/usb.md)).
-Selections are remembered in `%LOCALAPPDATA%\S-MU2000\gui.ini`. The panel VOLUME knob position
-lives there too (on the hardware it is an analog knob, outside firmware RAM).
+Экран плагина устроен точно так же.
 
-Besides the panel there are mouse-and-keyboard windows (list, editor, insertion setup,
-part voices; F2 / F3 or right-click. [doc/pc-editor.md](doc/pc-editor.md)).
-The SmartMedia slot and sampling A/D INPUT also work ([doc/gui.en.md](doc/gui.en.md)).
-MIDI files can be dropped onto the window or played with `--play`.
+Утилита `live` продвигает работу тон-генератора ровно настолько, сколько запрашивает аудиоустройство. У неё нет собственного таймера, поэтому она никогда не рассинхронизируется с внешним клоком (именно здесь MAME давал сбой).
 
-**MU2000 settings survive a power cycle.** The same battery-backed RAM as the real hardware is
-saved by `gui` and `live` on exit under `%LOCALAPPDATA%\S-MU2000\nvram\` and reused at the next
-launch. Utility settings as well as values like the XG master volume persist
-(because the genuine firmware is written that way). Plug-ins (VST3 / CLAP / AU) only **read**
-this area: when inserted, they start from settings made in gui / live (changes made inside the
-plug-in stay in the DAW project). To restore factory state, start with `--factory`, open
-the panel's POWER menu and choose Factory reset, or just delete the files.
+**Аудиовыход открывается в том формате, который сообщает аудиоустройство.** На оборудовании с частотой 48000 Гц преобразование из 44100 Гц выполняется собственным sinc-ресемплером (без использования встроенного конвертера Windows).
 
-Screen contents are described in [doc/gui.en.md](doc/gui.en.md). There are 3 faces.
-**The panel artwork can be fixed without redrawing** — positions and colors are factored out
-into a text file, `panel.txt` ([doc/panel-editing.md](doc/panel-editing.md)).
+### Использование в DAW
 
-* **Panel** … the physical front panel (LCD, 35 buttons, large dial)
-* **Editor** … SOL2-style: per-part filter, EG, effect sends, voices
-* **Effects** … reverb / chorus / variation plus 2 insertion systems
-  (addresses verified by measurement. [doc/effects.md](doc/effects.md))
-
-The plug-in screen is the same.
-
-`live` advances the tone generator only by what the audio device requests. It keeps no clock of
-its own, so it never drifts against external sync (this is where MAME fell apart).
-
-**Output is opened in whatever format the device reports.** On hardware reporting 48000 Hz,
-conversion from 44100 is done with our own sinc resampler (never through the Windows converter).
-
-### Using it in a DAW
-
-Build steps and ROM placement: [doc/vst3.en.md](doc/vst3.en.md). Per-DAW notes:
+Шаги сборки и размещение ROM: [doc/vst3.en.md](doc/vst3.en.md). Примечания по конкретным DAW:
 [doc/reason.md](doc/reason.md) (Reason), [doc/sonar.md](doc/sonar.md) (Cakewalk Sonar).
 
-**VST3.** Installed in `%LOCALAPPDATA%\Programs\Common\VST3` (per-user) or
-`C:\Program Files\Common Files\VST3` (all users). ROMs can't be bundled, so write their
-location on one line in the bundle's `Contents/Resources/roms.txt`.
-Inputs are 4 lines matching MIDI IN A–D on the hardware (64 parts). On hosts like Cubase that
-handle MIDI program changes through the `IUnitInfo` voice list, voices still switch per part.
+**VST3.** Устанавливается в `%LOCALAPPDATA%\Programs\Common\VST3` (для текущего пользователя) или `C:\Program Files\Common Files\VST3` (для всех пользователей). Файлы ROM нельзя вшить внутрь пакета, поэтому укажите путь к ним одной строкой в файле `Contents/Resources/roms.txt` внутри бандла плагина.
+Входы представлены 4 линиями, соответствующими портам MIDI IN A–D на аппаратном модуле (64 партии). В хостах вроде Cubase, которые обрабатывают смену программ MIDI через список тембров `IUnitInfo`, тембры по-прежнему переключаются для каждой партии.
 
-**Voice and effect settings stay in the project, and part volume / filter / EG / EQ and master EQ
-are exposed as named parameters for automation** (VST3 / CLAP; values touched on screen propagate
-to the host). [doc/automation.md](doc/automation.md).
+**Настройки тембров и эффектов сохраняются в проекте DAW, а громкость партий / фильтр / EG / эквалайзер и мастер-эквалайзер доступны как именованные параметры для автоматизации** (VST3 / CLAP; значения, изменённые на экране, передаются в хост). Подробнее: [doc/automation.md](doc/automation.md).
 
-```
-make vst3             Bundle appears in build/S-MU2000.vst3/
-make install-vst3     Copy it to the VST3 location
-make probe            Load and sound it without a DAW
-build/vst3probe.exe <DLL inside the bundle> --torture
-                      Try every hostile host call pattern (DLL is at Contents/x86_64-win/S-MU2000.vst3)
-```
+    make vst3             Собранный бандл появится в build/S-MU2000.vst3/
+    make install-vst3     Копировать плагин в системную папку VST3
+    make probe            Загрузить и протестировать звук без запуска DAW
+    build/vst3probe.exe <DLL внутри бандла> --torture
+                          Проверить все нестандартные сценарии вызовов хоста (DLL находится по пути Contents/x86_64-win/S-MU2000.vst3)
 
-**CLAP** (verified on Windows. `make clap` for macOS also exists but hasn't been tried in a macOS
-host yet). Same DSP as the VST3 build; MIDI is received as a byte stream. Note input is also
-4 ports, A–D. Installed in `C:\Program Files\Common Files\CLAP` (all users) or
-`%LOCALAPPDATA%\Programs\Common\CLAP` (per-user). Write the ROM location on one line in
-`roms.txt` next to `S-MU2000.clap`, or in `%LOCALAPPDATA%\S-MU2000\roms.txt`.
+**CLAP** (проверено на Windows; цель `make clap` для macOS также существует, но в хостах на macOS ещё не тестировалась). Тот же DSP-движок, что и в сборке VST3; MIDI принимается в виде байтового потока. Вход также имеет 4 порта, A–D. Устанавливается в `C:\Program Files\Common Files\CLAP` (для всех пользователей) или `%LOCALAPPDATA%\Programs\Common\CLAP` (для текущего пользователя). Укажите путь к ROM одной строкой в файле `roms.txt` рядом с `S-MU2000.clap` или в `%LOCALAPPDATA%\S-MU2000\roms.txt`.
 
-```
-make clap             Builds build/S-MU2000.clap
-make install-clap     Copy it to the CLAP location
-build/clapprobe.exe build/S-MU2000.clap <MIDI> <output wav>
-                      Sound it without a DAW (ROM location can also come from S_MU2000_ROMS)
-```
+    make clap             Собирает build/S-MU2000.clap
+    make install-clap     Копировать плагин в папку CLAP
+    build/clapprobe.exe build/S-MU2000.clap <MIDI> <выходной wav>
+                          Протестировать звук без DAW (путь к ROM также можно задать через S_MU2000_ROMS)
 
-Plug-ins also start on USB ports (A–D) by default. To return to DIN ports (A and B),
-write `usb=0` in `%LOCALAPPDATA%\S-MU2000\plugin.ini`.
+Плагины по умолчанию также запускаются в режиме USB-портов (A–D). Чтобы вернуться к DIN-портам (A и B), пропишите `usb=0` в файле `%LOCALAPPDATA%\S-MU2000\plugin.ini`.
 
-**macOS** (Apple silicon) can build VST3 and Audio Unit (AUv2, `aumu`).
-`make` builds the tools and both bundles. Details: [doc/porting-macos.md](doc/porting-macos.md).
-The release (Apple silicon and Intel) needs **macOS 11 Big Sur or later**. On older versions,
-such as 10.14 Mojave, the plug-ins and the app don't load (#206).
+**macOS** (Apple Silicon) поддерживает сборку VST3 и Audio Unit (AUv2, `aumu`).
+Команда `make` собирает утилиты и оба формата плагинов. Подробности: [doc/porting-macos.md](doc/porting-macos.md).
+Для запуска релизных сборок (Apple Silicon и Intel) требуется **macOS 11 Big Sur или новее**. На более старых версиях, таких как 10.14 Mojave, плагины и приложение не запускаются (#206).
+## Настройки автономного приложения (Standalone)
 
-## Standalone settings
+Откройте **Settings** с панели инструментов, из любого контекстного меню или с помощью ключа `--settings`.
+Вкладка General выбирает язык интерфейса. Вкладка Audio задаёт устройства воспроизведения и записи, частоту дискретизации, размер буфера, задержку, выходные каналы, ресемплер, громкость, фильтрацию постоянной составляющей (DC) и пиковый лимитер. Изменения применяются мгновенно; при ошибке возвращается предыдущий аудиопоток. Списки устройств обновляются автоматически.
 
-Open **Settings** from the toolbar, any quick menu, or `--settings`.
-General selects English or Japanese. Audio selects playback and recording devices,
-sample rate, buffer size, latency, output channels, resampler, volume, DC filtering,
-and peak limiting. Changes apply immediately; failed changes restore the previous
-stream. Device lists refresh automatically.
+Вкладка Emulation содержит C++-эффекты, обход прошивки (firmware bypass) и облегчение нагрузки от MIDI-файлов. Наведите курсор на любой параметр, чтобы увидеть подробную подсказку. Используются штатные бэкенды WASAPI, CoreAudio и ALSA; эмуляция ЦАП или аналоговых цепей не добавляется.
 
-Emulation contains C++ effects, firmware bypass, and MIDI-file lightening.
-Hover over each option for details. The existing WASAPI, CoreAudio, and ALSA
-backends are used; this adds no DAC or circuit simulation.
+В сборках для Windows также можно включить поддержку DirectSound и установленных драйверов ASIO с помощью `make ASIO=1` или флага CMake `-DASIO=ON`. Это добавит выбор драйвера и кнопку панели управления ASIO в настройки звука. Только для этой опциональной сборки требуется CMake 3.18+ и загрузка ASIO SDK. Обычная сборка не использует ни PortAudio, ни SDK. Подробности см. в [примечаниях по сборке](third_party/portaudio/S-MU2000.md).
 
-Windows builds can also enable DirectSound and installed ASIO drivers with
-`make ASIO=1`, or CMake with `-DASIO=ON`. This adds a Driver selector and an
-ASIO control-panel button to Audio settings. Only this opt-in build needs CMake 3.18+ and downloads the ASIO
-SDK. The default build uses neither PortAudio nor the SDK. See
-[build notes](third_party/portaudio/S-MU2000.md) for details.
+## Задержка (Latency)
 
-## Latency
+**Замеренная задержка снижена со 117 мс до 16 мс от входа до выхода** (от поступления MIDI до появления звука на выходе, измерено по осциллограммам бок о бок с реальным устройством). Подходит для живой игры.
 
-**Measured 117 ms → 16 ms end to end** (MIDI in to sound out, measured from waveforms
-side by side with the hardware). Usable for live playing.
+| Сквозная задержка (по замерам) | Было | Стало |
+|--------------------------------|------|-------|
+| Эксклюзивный режим (`--exclusive`) | 117 мс | **16 мс** |
+| Общий режим (Shared mode) | ~110 мс | **50 мс** |
 
-| End-to-end, measured      | Before  | Now       |
-|---------------------------|---------|-----------|
-| Exclusive (`--exclusive`) | 117 ms  | **16 ms** |
-| Shared mode               | ~110 ms | **50 ms** |
+50 мс в общем режиме примерно соответствуют короткому эху от хлопка в ладоши в большой комнате. Если вы не играете одновременно с реальным синтезатором, в общем режиме вполне комфортно играть.
 
-50 ms in shared mode is about the slap-back delay of a hand clap in a large room. Unless you play
-side by side with the hardware, shared mode is still playable.
+Важны три момента:
 
-Three things matter:
+**1. `--exclusive` (монопольный захват устройства)**
 
-**1. `--exclusive` (take over the device)**
+Позволяет обойти системный микшер Windows. На одном и том же компьютере разница выглядит так:
 
-Bypasses the Windows mixer. On the same machine the difference is this large.
+В таблице ниже указано, «сколько звука уже записано в буфер, но ещё не прозвучало» с нашей стороны. В общих цифрах задержки выше к этому добавляются задержка аудиоинтерфейса и распространение звука по воздуху.
 
-The table below is "how much is written but not yet heard" from our side. The end-to-end figures
-above add the interface and air on top of this.
+| | Время до появления звука (в буфере, но не слышно) |
+|-|---------------------------------------------------|
+| Общий режим, `--latency 20` (по умолчанию) | 48 мс |
+| Общий режим, `--latency 10` | **38 мс** (минимум для общего режима) |
+| Эксклюзивный режим, `--latency 10` | **11.6 мс** (ровно один период, ничего лишнего) |
 
-|                                  | Time to sound (written but unheard)             |
-|----------------------------------|-------------------------------------------------|
-| Shared, `--latency 20` (default) | 48 ms                                           |
-| Shared, `--latency 10`           | **38 ms** (floor for shared)                    |
-| Exclusive, `--latency 10`        | **11.6 ms** (exactly one period, nothing extra) |
+Взамен другие приложения не смогут воспроизводить звук, пока запущен синтезатор.
 
-In exchange, other apps can't make sound while it plays.
+**В общем режиме (Shared) опуститься ниже 38 мс невозможно.** 10 мс из них составляет наша собственная буферизация (меньше одного периода сделать нельзя), а оставшиеся ~28 мс находятся внутри микшера и драйвера Windows. Не помогли ни режим низкой задержки `IAudioClient3` (на тестовой машине фиксированно 441 сэмпл, как и по умолчанию), ни ключ `--raw` (отключение обработки сигнала движком).
 
-**There is no going below 38 ms in shared mode.** 10 ms of that is our own buffering (can't go
-below one period), and the remaining ~28 ms sits in the Windows mixer and driver.
-Neither the `IAudioClient3` low-latency path (441 frames fixed on this machine, same as default)
-nor `--raw` (skipping the engine's signal processing) helped.
+Для общего режима используйте `--latency 10`. **Увеличение буфера не делает работу надёжнее** (крайний срок задаётся периодом, поэтому у 20 мс и 10 мс одинаковый запас по времени). Разница лишь в том, переживёт ли звук единичный пропущенный блок.
 
-For shared mode, use `--latency 10`. **Thicker buffering doesn't make it safer**
-(the period sets the deadline, so 20 ms and 10 ms have the same headroom).
-The only difference is whether one wholly missed signal survives.
+**2. Укажите имя аудиовыхода (`--audio`)**
 
-**2. Name the audio output (`--audio`)**
+«Устройство воспроизведения по умолчанию» в Windows может меняться само по себе. Проверьте названия устройств ключом `--list` и укажите **часть имени**, например `--audio "Analog (3+4)"`. Запоминаются именно имена, а не номера, по той же причине, что и для MIDI-портов. При выборе через экранный интерфейс имя сохраняется в `gui.ini`, поэтому настроить его нужно всего один раз.
 
-Windows' "default playback device" changes on its own (it actually moved while touching settings).
-Check names with `--list` and specify with **part of the name**, e.g. `--audio "Analog (3+4)"`.
-Names — not numbers — are remembered for the same reason as MIDI ports.
-When started from the screen it is remembered in `gui.ini`, so you only set it once.
+**3. Настройки со стороны аудиоинтерфейса**
 
-**3. Interface-side settings**
+Их нельзя изменить из самого S-MU2000. На картах RME в окне Fireface USB Settings:
 
-These can't be touched from S-MU2000. On RME, in Fireface USB Settings:
+* **Buffer Size** … буфер в 1024 сэмпла добавляет 21 мс задержки. **Уменьшите его до 256.**
+* **Установите частоту 44100 Гц** … MU2000 работает исключительно на частоте 44100 Гц. Переключение звуковой карты на 44100 Гц полностью отключает внутренний ресемплинг (в логе отображается как `no conversion (stays at 44100)`). Сравнение с аппаратным синтезатором по S/PDIF вообще не имеет смысла, если частоты дискретизации не совпадают.
+### Выбор значения `--latency`
 
-* **Buffer Size** … 1024 samples costs 21 ms. **Bring it down to 256.**
-* **Set sample rate to 44100** … the MU2000 only runs at 44100. Setting the card to 44100 too
-  removes our conversion entirely (reported as `no conversion (stays at 44100)`).
-  Comparing against the hardware over S/PDIF is meaningless unless rates match in the first place.
+**Целевая длина буферизации.** В эксклюзивном режиме она **округляется до размера блока устройства (числа фреймов, кратного степени двойки)**. Профессиональные аудиоинтерфейсы работают с размерами 128 / 256 / 512 / 1024, и длина, которая не делится нацело, приводит к треску и прерываниям звука (такое наблюдалось при 480 фреймах).
 
-### Choosing `--latency`
+|                            | Период        | Худшее время движка | Результат                 |
+|----------------------------|---------------|---------------------|---------------------------|
+| `--exclusive --latency 10` | 11.6 мс (512) | 5.4 мс              | Без выпаданий звука       |
+| `--exclusive --latency 5`  | 5.8 мс (256)  | 3.4 мс              | Возможны редкие щелчки    |
 
-**The target buffering length.** In exclusive mode it is **rounded to the device unit
-(a power-of-two frame count)**. Pro interfaces run at 128 / 256 / 512 / 1024, and a length that
-doesn't divide evenly comes out choppy (this actually happened with 480 frames).
+Запас по времени должен превышать время обработки самого тяжёлого одиночного блока, иначе звук начнёт заикаться. Если растёт количество сообщений «missed deadline», увеличьте `--latency`. Время обработки одного блока можно замерить утилитой `build/blocktime.exe`.
 
-|                            | Period        | Worst-case engine | Result              |
-|----------------------------|---------------|-------------------|---------------------|
-| `--exclusive --latency 10` | 11.6 ms (512) | 5.4 ms            | No dropouts         |
-| `--exclusive --latency 5`  | 5.8 ms (256)  | 3.4 ms            | Occasionally misses |
+Цифры и таблицы задержек в этом разделе были замерены до внедрения JIT-компилятора (13.09.2026) и пока не перемерялись. С тех пор движок стал заметно быстрее: воспроизведение тяжёлой 16-партийной тестовой композиции `dense` блоками по 512 фреймов занимает в среднем 2.5 мс и 7.2 мс в пике (17.09.2026, Ryzen 7 9700X).
 
-Headroom must stay longer than the engine's worst single block or sound breaks up. If "missed
-deadline" reports grow, lengthen `--latency`. Single-block time can be measured with
-`build/blocktime.exe`.
+## Сборка
 
-The latency figures and tables in this section were measured before the JIT (2026-09-13) and have
-not been re-measured yet. The engine has since gotten faster: running the 16-part simultaneous
-test song `dense` in 512-frame blocks averages 2.5 ms with a 7.2 ms worst case
-(2026-09-17, Ryzen 7 9700X).
+Также рекомендуем ознакомиться с [doc/manual.en.md](doc/manual.en.md).
 
-## Building
+Для Windows требуется MSYS2 / MinGW-w64 g++, для macOS — Apple clang++, для Linux — g++.
+Необходима поддержка стандарта C++20. Команда `make test` запускает регрессионные тесты ([doc/testing.md](doc/testing.md)). На компьютерах без файлов ROM запускается та часть тестов, которой ROM не требуются.
 
-Also consider reading [doc/manual.en.md](doc/manual.en.md).
+### Сборка на Linux
 
-Windows expects MSYS2 / MinGW-w64 g++, macOS expects Apple clang++, Linux expects g++.
-C++20 is required. `make test` runs the regression tests ([doc/testing.md](doc/testing.md)).
-Machines without ROMs still run the subset that needs no ROMs.
+> **Об экранном интерфейсе и плагинах для Linux (PR [#33](https://github.com))**
+> Поддержку `gui`, VST3 и CLAP для Linux добавил разработчик spessasus, а основной автор проекта — который не пользуется Linux — **не может тестировать, поддерживать или нести ответственность за эти сборки**. Используйте их на свой страх и риск. Отчёты об ошибках и исправления от пользователей Linux через Issues и PR приветствуются.
 
-### Building on Linux
+В Debian/Ubuntu установите пакеты из первой строки, в Arch Linux — из второй:
 
-> **On the Linux screen and plug-ins (PR [#33](https://github.com/tarboh/S-MU2000/pull/33))**
-> The Linux `gui`, VST3, and CLAP were contributed by spessasus, and the author — who doesn't use
-> Linux — **cannot test, support, or take responsibility for them**. Use them at your own risk.
-> Bug reports and fixes from Linux users via issues and PRs are welcome.
+    sudo apt install build-essential libasound2-dev libcairo2-dev libfontconfig-dev libsdl3-dev
+    sudo pacman -Sy base-devel alsa-lib cairo fontconfig sdl3
 
-On Debian/Ubuntu install the first line, on Arch the second:
+Команда `make` собирает весь набор утилит, а также `gui`, VST3 и CLAP в папку `build-linux/`. Файлы ROM помещаются в `roms/` (содержимое аналогично разделу [«Файлы ROM»](#файлы-rom)).
 
-```
-sudo apt install build-essential libasound2-dev libcairo2-dev libfontconfig-dev libsdl3-dev
-sudo pacman -Sy base-devel alsa-lib cairo fontconfig sdl3
-```
+    build-linux/gui roms                       Запуск с передней панелью (интерфейс; F2/F3 открывают окна редактора)
+    build-linux/gui roms --boot --shot out.png Сохранить изображение экрана панели в файл
+    make vst3 / make clap                      Сборка плагинов для DAW (стандартный экран)
+    make probe                                 Загрузка и проверка звука плагинов без DAW
+    make test                                  Регрессионные тесты (нужны ROM + numpy; Debian: python3-numpy, Arch: python-numpy)
 
-`make` builds the full toolset plus `gui`, VST3, and CLAP under `build-linux/`. ROMs go in
-`roms/` (same contents as ["ROMs"](#roms)).
+Плагины VST3 / CLAP находят файлы ROM через переменную окружения `S_MU2000_ROMS` или файл `roms.txt` рядом с бандлом (при установке в `~/.vst3` / `~/.clap` используйте `~/.local/share/S-MU2000/roms.txt`). Настройка задержки, выбор MIDI и прочие параметры совпадают со сборкой для Windows.
+Подробности: [doc/linux.md](doc/linux.md) (утилиты и `live`) и [doc/porting-linux-gui.md](doc/porting-linux-gui.md) (графический экран).
+Исполняемые файлы для Windows линкуются статически, поэтому **не зависят от DLL-библиотек MSYS2** (при динамической линковке они молча закрываются при запуске из обычного PowerShell).
 
-```
-build-linux/gui roms                       Play with a hardware-style panel (English UI; F2/F3 for PC windows)
-build-linux/gui roms --boot --shot out.png Render just the screen artwork to a file
-make vst3 / make clap                      DAW plug-in builds (generic screen)
-make probe                                 Load and sound plug-ins without a DAW
-make test                                  Regression tests (need ROMs + numpy; Debian: python3-numpy, Arch: python-numpy)
-```
+JIT-компиляторы для SH2 и MEG поддерживают как архитектуру x86-64, так и arm64. Утилиты `midisend` и `rec` (инструменты для сравнения с аппаратным синтезатором) доступны только на Windows. Инструкции по сборке для macOS см. в [doc/porting-macos.md](doc/porting-macos.md).
 
-VST3 / CLAP find their ROMs via the `S_MU2000_ROMS` environment variable or a `roms.txt` next
-to the bundle (for installs under `~/.vst3` / `~/.clap`, use `~/.local/share/S-MU2000/roms.txt`).
-Latency, MIDI selection, and other usage match the Windows build.
-Details: [doc/linux.md](doc/linux.md) (tools and `live`) and
-[doc/porting-linux-gui.md](doc/porting-linux-gui.md) (screen).
-The Windows exes are statically linked so they **don't depend on MSYS2 DLLs**
-(left dynamically linked, they silently exit when started from plain PowerShell).
+## Переводы
 
-The SH2 and MEG JITs cover both x86-64 and arm64. `midisend` and `rec` (tools for comparing
-against the hardware) are Windows-only. For the macOS build, see [doc/porting-macos.md](doc/porting-macos.md).
+Тексты окон, меню и всплывающих подсказок хранятся в обычных файлах в папке [`locale/`](locale/), по одной подпапке на каждый язык (в этом форке добавлена полная русская локализация). Добавление или улучшение перевода не требует навыков программирования, а проверить свои тексты в программе можно даже без её пересборки: подробности в [locale/README.md](locale/README.md).
 
-## Translations
+## Происхождение и лицензия
 
-The window, menu and tooltip texts are plain files under [`locale/`](locale/), one folder per language
-(English and Japanese so far). Adding or improving a language needs no programming, and you can try your
-texts in the program without building it: see [locale/README.md](locale/README.md).
+Реализации основных микросхем **взяты из проекта MAME**. Сам MAME распространяется под лицензией GPL, однако каждый отдельный модуль устройства, использованный здесь, имеет лицензию **BSD-3-Clause**, разрешающую повторное использование.
 
-## Origins and license
-
-The core chip implementations are **taken from MAME**. MAME as a whole is GPL, but every
-individual device implementation used here is **BSD-3-Clause**, which permits reuse.
-
-| Import                     | Copyright                                           |
+| Импортированный код        | Авторские права                                     |
 |----------------------------|-----------------------------------------------------|
 | `src/mame/sound/swp30.*`   | MAME `src/devices/sound/swp30.*` — Olivier Galibert |
 | `src/mame/cpu/sh*`         | MAME `src/devices/cpu/sh/`                          |
@@ -402,45 +277,34 @@ individual device implementation used here is **BSD-3-Clause**, which permits re
 | `src/mame/video/hd44780.*` | MAME `src/devices/video/hd44780.*` — Sandro Ronco   |
 | `src/mame/ymmu2000.cpp`    | MAME `src/mame/yamaha/ymmu2000.cpp`                 |
 
-`src/mame/cpu/sh*` is by Olivier Galibert and David Haywood; the panel artwork
-(`art/mame/`) is by hap and Felipe Sanches (CC0-1.0). Changes on our side are marked `S-MU2000:`.
+Код `src/mame/cpu/sh*` написан Olivier Galibert и David Haywood; графика передней панели (`art/mame/`) создана hap и Felipe Sanches (CC0-1.0). Изменения, внесённые с нашей стороны, помечены комментарием `S-MU2000:`.
 
-Imports track MAME 0.289 equivalent (master 2026-09-06, commit `1fb001f9`).
-MAME itself is not linked (because of the GPL). VST3 uses only the interface definitions (MIT);
-the SDK proper, dual-licensed GPLv3 + Steinberg proprietary, is not used.
+Импортированные файлы соответствуют версии MAME 0.289 (ветка master от 06.09.2026, коммит `1fb001f9`).
+Сам MAME не линкуется (из-за лицензии GPL). Для VST3 используются только определения интерфейсов (лицензия MIT); сам VST3 SDK, распространяемый под двойной лицензией GPLv3 + проприетарная лицензия Steinberg, не используется.
 
-Bundled attributions are collected in [NOTICE.txt](NOTICE.txt).
+Сведения об авторах сторонних компонентов собраны в [NOTICE.txt](NOTICE.txt).
 
-The VST3 interface definitions (`third_party/vst3/pluginterfaces`) are Steinberg's but
-distributed as **MIT**. The GPLv3 `public.sdk` is not used, so the entire plug-in foundation
-lives inside this repository. Details: [third_party/vst3/README.md](third_party/vst3/README.md).
+Определения интерфейсов VST3 (`third_party/vst3/pluginterfaces`) принадлежат Steinberg, но распространяются под лицензией **MIT**. Библиотека `public.sdk` под лицензией GPLv3 не используется, поэтому вся основа плагина находится прямо внутри этого репозитория. Подробности: [third_party/vst3/README.md](third_party/vst3/README.md).
 
-The CLAP headers (`third_party/clap`, Alexandre BIQUE, **MIT**) are also imported unmodified.
-Details: [third_party/clap/README.md](third_party/clap/README.md).
+Заголовочные файлы CLAP (`third_party/clap`, Alexandre BIQUE, **MIT**) также импортированы без изменений. Подробности: [third_party/clap/README.md](third_party/clap/README.md).
 
-The PC editor windows in gui.exe are drawn with Dear ImGui (`third_party/imgui`, Omar Cornut,
-**MIT**), imported unmodified.
+Окна редактора для ПК в `gui.exe` отрисовываются с помощью библиотеки Dear ImGui (`third_party/imgui`, Omar Cornut, **MIT**), импортированной без изменений.
 
-This repository's own code is BSD-3-Clause.
+Собственный код этого репозитория распространяется под лицензией BSD-3-Clause.
 
-## Contributions upstream
+## Вклад в основной проект (Upstream)
 
-Bugs found in MAME's SWP30 while voicing the MU2000 are fixed against hardware measurements and
-sent back to MAME. Everything found, and whether it was sent, is collected in
-[doc/upstream.md](doc/upstream.md).
+Ошибки, обнаруженные в эмуляции чипа SWP30 в MAME при настройке звучания MU2000, исправляются на основе замеров реального оборудования и отправляются обратно в MAME. Список всех находок и статус их отправки собраны в [doc/upstream.md](doc/upstream.md).
 
-Merged (as of 2026-09-17):
+Принято в MAME (по состоянию на 17.09.2026):
 
-| PR                                                               | Contents                                                                                                                                  |
-|------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
-| [mamedev/mame#16075](https://github.com/mamedev/mame/pull/16075) | Loop-length mask width (voices changing one after another on long tones) and pitch clamp (pitch sticking at maximum 150 ms after note-on) |
-| [mamedev/mame#16115](https://github.com/mamedev/mame/pull/16115) | iir2 register order, missing DPCM accumulation                                                                                            |
-| [mamedev/mame#16140](https://github.com/mamedev/mame/pull/16140) | Made the reverb-RAM enable register readable                                                                                              |
-| [mamedev/mame#16141](https://github.com/mamedev/mame/pull/16141) | 3 places where the MEG DRC disagreed with the interpreter                                                                                 |
-| [mamedev/mame#16142](https://github.com/mamedev/mame/pull/16142) | Absolute addressing for MEG memory reads                                                                                                  |
-| [mamedev/mame#16143](https://github.com/mamedev/mame/pull/16143) | Sample interpolation order for reverse playback                                                                                           |
+| PR                                                               | Содержимое                                                                                                                                      |
+|------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| [mamedev/mame#16075](https://github.com) | Ширина маски длины петли (поочерёдная смена голосов на длинных нотах) и ограничение высоты тона (залипание питча на максимуме через 150 мс после нажатия ноты) |
+| [mamedev/mame#16115](https://github.com) | Порядок регистров iir2, отсутствующее накопление DPCM                                                                                           |
+| [mamedev/mame#16140](https://github.com) | Сделан доступным для чтения регистр включения памяти реверберации                                                                               |
+| [mamedev/mame#16141](https://github.com) | 3 места, где динамический рекомпилятор (DRC) чипа MEG расходился с интерпретатором                                                              |
+| [mamedev/mame#16142](https://github.com) | Абсолютная адресация при чтении памяти MEG                                                                                                      |
+| [mamedev/mame#16143](https://github.com) | Порядок интерполяции сэмплов при обратном воспроизведении                                                                                       |
 
-Under review: [#16144](https://github.com/mamedev/mame/pull/16144) (truncation of the voice-volume
-product) · [#16150](https://github.com/mamedev/mame/pull/16150) (DPCM fraction) ·
-[#16151](https://github.com/mamedev/mame/pull/16151) (MEG ALU edge cases found via distortion
-effects) · [#16154](https://github.com/mamedev/mame/pull/16154) (R/W of chopped reverb-RAM partitions).
+На рассмотрении: [#16144](https://github.com) (усечение произведения громкости голоса) · [#16150](https://github.com) (дробная часть DPCM) · [#16151](https://github.com) (граничные случаи АЛУ MEG, найденные на эффектах дисторшна) · [#16154](https://github.com) (чтение/запись разделённых сегментов памяти реверберации).
