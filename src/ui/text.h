@@ -1,11 +1,11 @@
 // license:BSD-3-Clause
 //
-// 文字の入れ替え。ソースは UTF-8 で書いてあるので、Windows へ渡すときは
-// UTF-16 に直す。**A 付きの API（AppendMenuA など）に UTF-8 をそのまま
-// 渡すと、CP932 と思われて文字化けする**。
+// Преобразование строк. Исходный код написан в UTF-8, поэтому при передаче в Windows
+// его нужно переводить в UTF-16. **Если передать UTF-8 напрямую в API с суффиксом A
+// (например, AppendMenuA), система примет его за CP932 и появятся кракозябры**.
 //
-// 機器の名前も同じで、W 付きの API から取って UTF-8 に直しておく。
-// そうしておけば、こちらの中は全部 UTF-8 で揃う。
+// То же самое с именами устройств: получаем их через API с суффиксом W и переводим в UTF-8.
+// Тогда внутри программы всё будет единообразно в UTF-8.
 
 #ifndef S_MU2000_UI_TEXT_H
 #define S_MU2000_UI_TEXT_H
@@ -14,12 +14,12 @@
 
 #include <string>
 
-// This whole header is Windows-only: to_wide/to_utf8 call MultiByteToWideChar and
-// WideCharToMultiByte, and dlg_filter builds the UTF-16 form a Win32 file dialog
-// wants. On macOS the files that would include it (midi_in.cpp, midi_out.cpp,
-// pc_window.cpp) are themselves Windows-only, so the guard here costs them
-// nothing; a file shared with another platform gets the error instead. The guard
-// belongs here, where the dependency is, rather than in each caller.
+// Весь этот заголовок предназначен только для Windows: to_wide/to_utf8 вызывают
+// MultiByteToWideChar и WideCharToMultiByte, а dlg_filter формирует строку в UTF-16 для
+// диалога выбора файлов Win32. На macOS файлы, подключающие его (midi_in.cpp,
+// midi_out.cpp, pc_window.cpp), сами являются Windows-специфичными, так что защита здесь
+// ничего им не стоит; а общий с другой платформой файл сразу выдаст ошибку. Защите место
+// здесь, где находится зависимость, а не в каждом вызывающем файле.
 #ifdef _WIN32
 #include <windows.h>
 
@@ -45,14 +45,14 @@ inline std::string to_utf8(const wchar_t *w)
 	const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
 	if (n <= 1)
 		return {};
-	std::string out(size_t(n - 1), '\0');   // 終端は入れない
+	std::string out(size_t(n - 1), '\0');   // без завершающего нуля
 	WideCharToMultiByte(CP_UTF8, 0, w, -1, out.data(), n, nullptr, nullptr);
 	return out;
 }
 
-// A file dialog filter from translated descriptions: "desc (pat)" NUL
-// "pat" NUL, ending double NUL. Patterns (*.img) stay untranslated;
-// to_wide counts bytes explicitly, so the embedded NULs survive.
+// Фильтр диалога выбора файлов из переведённых описаний: "описание (шаблон)" NUL
+// "шаблон" NUL, в конце двойной NUL. Шаблоны (*.img) остаются без перевода;
+// to_wide явно считает байты, поэтому встроенные символы NUL сохраняются.
 inline std::wstring dlg_filter(const char *desc1, const char *pat1,
                                const char *desc2 = nullptr, const char *pat2 = nullptr)
 {
