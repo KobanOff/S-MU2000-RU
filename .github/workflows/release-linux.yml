@@ -1,1 +1,191 @@
-release-linux.yml
+# Регулярные сборки «continuous» (см. doc/release-builds.md).
+#
+# Публикует ОДИН предварительный релиз с тегом `continuous`, перезаписываемый по расписанию
+# (каждые 10 часов) или при запуске вручную. Проверка каждого коммита остаётся в build.yml;
+# этот рабочий процесс только собирает и публикует пакеты. AUv3 исключён (требуются вшитые ROM).
+# Для Linux собирается архив (bin/ + plugins/) и AppImage с графическим интерфейсом.
+#
+# Защитные механизмы:
+# - `freshness` пропускает плановые запуски, если ветка main не обновлялась с момента последней
+#   сборки continuous (ручной запуск выполняется всегда).
+# - Каждое задание упаковки сначала запускает `make test`; `publish` требует успеха всех трёх,
+#   поэтому сломанная ветка main никогда не перезапишет готовые архивы.
+# - Задание, не дождавшееся раннера (очередь macOS), перезапускается через release-retry.yml;
+#   реальные ошибки сборки не перезапускаются.
+# - `publish` принудительно передвигает тег `continuous` на собранный коммит ПЕРЕД загрузкой
+#   файлов: softprops/action-gh-release заменяет вложения на месте, но не двигает сам тег
+#   (см. src/github.ts: вызов repos.updateRelease оставляет refs/tags/continuous на старом месте,
+#   из-за чего автогенерируемые архивы «Source code» устаревали бы).
+# - Сторонние экшены зафиксированы по хешу коммита SHA (а не по плавающим мажорным тегам), а
+#   appimagetool — на конкретном релизе (1.9.1), чтобы внешние изменения не попали в бинарники.
+
+name: release-linux
+
+on:
+  schedule:
+    # Не в начале часа: GitHub часто задерживает или отбрасывает задачи, назначенные ровно на :00.
+    - cron: "41 0,10,20 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: release-linux
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  # Пропускаем плановый запуск, если нет изменений: если refs/tags/continuous уже указывает
+  # на текущий коммит, публиковать нечего.
+  freshness:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "ручной запуск: выполняем сборку в любом случае"
+            exit 0
+          fi
+          TAG_SHA="$(git ls-remote "https://x-access-token:${{ github.token }}@github.com{{ github.repository }}.git" refs/tags/continuous | grep -v '\^{}' | head -1 | awk '{print $1}')"
+          echo "тег continuous: ${TAG_SHA:-<отсутствует>}, текущий запуск: ${{ github.sha }}"
+          if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" = "${{ github.sha }}" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "ветка main не менялась с последней сборки continuous: пропускаем"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  pkg-linux:
+    needs: freshness
+    if: needs.freshness.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 pinned
+      - run: >
+          sudo apt-get update -qq &&
+          sudo apt-get install -y -qq build-essential pkg-config cmake ninja-build git patchelf
+          libasound2-dev libfontconfig-dev libcairo2-dev
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+          libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev liburing-dev
+          libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev
+          libdbus-1-dev libibus-1.0-dev libudev-dev
+          file patchelf zsync
+      # Полная сборка SDL3 (видеобэкенды ВКЛ): в build.yml используется заглушка dummy-only,
+      # с которой графический интерфейс ничего не покажет, поэтому релиз собирает свой SDL3.
+      - name: Cache SDL3 (release, full backends)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4 pinned
+        with:
+          path: ~/sdl3-release
+          key: sdl3-3.4.16-ubuntu24-full
+      - run: python3 tools/locale_tool.py gen
+      - name: Build SDL3 (release)
+        run: |
+          test -f ~/sdl3-release/lib/libSDL3.so -o -f ~/sdl3/lib/x86_64-linux-gnu/libSDL3.so && exit 0
+          git clone --depth 1 --branch release-3.4.16 https://github.com/libsdl-org/SDL /tmp/SDL
+          cmake -S /tmp/SDL -B /tmp/SDL/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=$HOME/sdl3-release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
+            -DSDL_UNIX_CONSOLE_BUILD=ON
+          cmake --build /tmp/SDL/build
+          cmake --install /tmp/SDL/build
+      - run: |
+          export PKG_CONFIG_PATH="$HOME/sdl3-release/lib/pkgconfig:$HOME/sdl3-release/lib/x86_64-linux-gnu/pkgconfig"
+          export LD_LIBRARY_PATH="$HOME/sdl3-release/lib:$HOME/sdl3-release/lib/x86_64-linux-gnu"
+          make -j$(nproc) all
+      - run: |
+          export PKG_CONFIG_PATH="$HOME/sdl3-release/lib/pkgconfig:$HOME/sdl3-release/lib/x86_64-linux-gnu/pkgconfig"
+          export LD_LIBRARY_PATH="$HOME/sdl3-release/lib:$HOME/sdl3-release/lib/x86_64-linux-gnu"
+          SDL_VIDEODRIVER=dummy make test
+      - run: bash scripts/package-linux.sh build-linux dist-linux dist-linux.AppDir
+      - name: Build AppImage
+        run: |
+          export PKG_CONFIG_PATH="$HOME/sdl3-release/lib/pkgconfig:$HOME/sdl3-release/lib/x86_64-linux-gnu/pkgconfig"
+          export LD_LIBRARY_PATH="$HOME/sdl3-release/lib:$HOME/sdl3-release/lib/x86_64-linux-gnu"
+          # Упаковываем релизную библиотеку SDL3 рядом с библиотеками, собранными через ldd.
+          for d in "$HOME/sdl3-release/lib" "$HOME/sdl3-release/lib/x86_64-linux-gnu"; do
+            [ -f "$d/libSDL3.so" ] && cp -fL "$d"/libSDL3.so* dist-linux.AppDir/usr/lib/ || true
+          done
+          # Тот же rpath, что и у библиотек, собранных скриптом упаковки (он запускался до этого копирования)
+          for f in dist-linux.AppDir/usr/lib/libSDL3.so*; do patchelf --force-rpath --set-rpath '$ORIGIN' "$f" || true; done
+          # Фиксированный упаковщик (1.9.1): сборка `continuous` у appimagetool постоянно меняется
+          # (однажды в ней даже попал тег `broken-zsyncmake`), а скрытые изменения упаковщика
+          # не должны попадать в наши бинарные файлы.
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          VERSION="$(git rev-parse --short HEAD)" APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool dist-linux.AppDir S-MU2000-x86_64.AppImage
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 pinned
+        with:
+          name: dist-linux
+          path: dist-linux
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 pinned
+        with:
+          name: linux-appimage
+          path: S-MU2000-x86_64.AppImage
+  publish:
+    needs: [freshness, pkg-linux]
+    if: needs.freshness.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 pinned
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4 pinned
+        with:
+          path: artifacts
+      - name: Move continuous tag to this commit
+        # Экшен релиза заменяет файлы на месте, но не передвигает сам тег refs/tags/continuous,
+        # поэтому без этого шага тег и автогенерируемые архивы «Source code» навсегда остались бы
+        # привязаны к самой первой сборке.
+        run: |
+          git tag -f continuous "${{ github.sha }}"
+          git push -f origin refs/tags/continuous
+      - run: |
+          SHA="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          MANUAL_URL="${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md"
+          echo "дерево артефактов:"; find artifacts -maxdepth 3 | sort
+          for d in artifacts/dist-windows artifacts/dist-macos artifacts/dist-linux; do
+            [ -d "$d" ] || continue
+            cat > "$d/README-release.txt" <<EOF
+          S-MU2000 непрерывная сборка $SHA ($DATE)
+          Неофициальный проект, не связанный с Yamaha.
+
+          ВНИМАНИЕ: неподписанная тестовая сборка в разработке. Может работать нестабильно;
+          пересобирается из ветки main примерно каждые 10 часов независимо от проверки.
+          Если нужна стабильная версия, дождитесь номерного релиза.
+
+          ROM-файлы НЕ включены в архив и никогда не будут включены. Извлеките их из
+          собственного MU2000 и укажите программе путь к папке (через аргумент запуска,
+          файл roms.txt или переменную S_MU2000_ROMS). Пошагово: $MANUAL_URL («Preparing the ROMs»).
+
+          Linux: выполните chmod +x S-MU2000-x86_64.AppImage для запуска GUI; в архиве tar.gz
+            находятся bin/ (render/live/...) и plugins/ (VST3/CLAP) для DAW и командной строки.
+          EOF
+          done
+          (cd artifacts/dist-linux && tar czf ../../S-MU2000-linux-x64.tar.gz .)
+          find artifacts -name '*.AppImage' -exec mv -f {} ./S-MU2000-x86_64.AppImage \;
+          chmod +x S-MU2000-x86_64.AppImage
+          ls -la S-MU2000-*
+      - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3 pinned
+        with:
+          tag_name: continuous
+          target_commitish: ${{ github.sha }}
+          name: continuous build
+          prerelease: true
+          make_latest: true
+          body: |
+            Регулярная сборка из ветки `main` (примерно каждые 10 часов; пропускается, если изменений не было).
+
+            **Неподписанная тестовая сборка — возможны ошибки.** Сборка для macOS не подписана
+            и не нотаризована, поэтому Gatekeeper выдаст предупреждение (способ обхода через `xattr`
+            описан в `README-release.txt` внутри каждого архива).
+
+            **ROM-файлы в архив не входят.** Вам понадобятся дампы с собственного MU2000; инструкция:
+            [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
+                      fail_on_unmatched_files: false
+          files: |
+            S-MU2000-linux-x64.tar.gz
+            S-MU2000-x86_64.AppImage
