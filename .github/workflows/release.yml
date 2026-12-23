@@ -194,6 +194,7 @@ jobs:
           MANUAL_URL="${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md"
           echo "дерево артефактов:"; find artifacts -maxdepth 3 | sort
           for d in artifacts/dist-windows artifacts/dist-macos artifacts/dist-linux; do
+            [ -d "$d" ] || continue
             cat > "$d/README-release.txt" <<EOF
           S-MU2000 непрерывная сборка $SHA ($DATE)
           Неофициальный проект, не связанный с Yamaha.
@@ -217,7 +218,7 @@ jobs:
           EOF
           done
           (cd artifacts/dist-windows && zip -r ../../S-MU2000-windows-x64.zip .)
-          (cd artifacts/dist-macos && zip -r -y ../../S-MU2000-macos-universal.zip .)
+          [ -d artifacts/dist-macos ] && (cd artifacts/dist-macos && zip -r -y ../../S-MU2000-macos-universal.zip .)
           (cd artifacts/dist-linux && tar czf ../../S-MU2000-linux-x64.tar.gz .)
           find artifacts -name '*.AppImage' -exec mv -f {} ./S-MU2000-x86_64.AppImage \;
           chmod +x S-MU2000-x86_64.AppImage
@@ -238,6 +239,7 @@ jobs:
 
             **ROM-файлы в архив не входят.** Вам понадобятся дампы с собственного MU2000; инструкция:
             [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
+                      fail_on_unmatched_files: false
           files: |
             S-MU2000-windows-x64.zip
             S-MU2000-macos-universal.zip
