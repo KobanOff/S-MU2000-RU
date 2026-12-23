@@ -172,7 +172,7 @@ jobs:
           path: S-MU2000-x86_64.AppImage
   publish:
     needs: [freshness, pkg-windows, pkg-macos, pkg-linux]
-    if: needs.freshness.outputs.build == 'true'
+    if: ${{ !cancelled() && needs.freshness.outputs.build == 'true' && needs.pkg-windows.result == 'success' && needs.pkg-linux.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 pinned
