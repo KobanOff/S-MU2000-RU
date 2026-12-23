@@ -1,17 +1,21 @@
 // license:BSD-3-Clause
 //
-// ROM 置き場を探す順番。プラグイン（src/vst3/engine.cpp）と gui が同じ順番で探す（issue #89）。
+// Порядок поиска каталога с ROM-файлами. Плагин (src/vst3/engine.cpp) и графический интерфейс (gui)
+// ищут их в одинаковом порядке (issue #89).
 //
-// 何を「ROM 置き場」と呼ぶか（揃っていなければならないファイル）は roms_dir.h。ここは探す場所の
-// 順番と、利用者が選んだ場所を書き残す roms.txt の読み書きだけ。
+// Что именно считается «каталогом с ROM-файлами» (какие файлы должны присутствовать), определено
+// в roms_dir.h. Здесь реализованы только порядок поиска и чтение/запись файла roms.txt, в котором
+// сохраняется выбранный пользователем путь.
 //
-//   1. 環境変数 S_MU2000_ROMS
-//   2. 利用者の設定の場所（config_dir）: roms.txt に書かれた場所、roms、その場所そのもの。
+//   1. Корневой каталог программы (на уровень выше bin/, где лежат gui.exe и DLL):
+//      ../roms, .. и ../roms.txt
+//   2. Переменная среды S_MU2000_ROMS
+//   3. Пользовательский каталог настроек (config_dir): путь из roms.txt, подпапка roms, сам каталог.
 //      ~/Documents/S-MU2000/roms
-//   3. 実行ファイル（プラグインなら DLL）の近く: ../Resources、../Resources/roms、roms、そこそのもの、
-//      そこの roms.txt
-//   4. gui だけ: 今の作業フォルダの roms
-//   5. 機械全体の場所（shared_config_dir）: roms.txt、roms、そこそのもの
+//   4. Рядом с исполняемым файлом (или DLL плагина): ../Resources, ../Resources/roms, roms,
+//      сам каталог бинарника, а также файл roms.txt рядом с ними
+//   5. Только для gui: подпапка roms в текущем рабочем каталоге
+//   6. Общесистемный каталог (shared_config_dir): roms.txt, roms, сам каталог
 
 #ifndef S_MU2000_ROM_SEARCH_H
 #define S_MU2000_ROM_SEARCH_H
@@ -27,7 +31,7 @@
 
 namespace smu2000 {
 
-// roms.txt に書かれた場所を読む（1 行目だけ）。無ければ空
+// Читает путь из файла roms.txt (только первую строку). Если файла нет — возвращает пустую строку
 inline std::string read_roms_pointer(const std::string &path)
 {
 	std::FILE *f = std::fopen(path.c_str(), "rb");
@@ -40,7 +44,7 @@ inline std::string read_roms_pointer(const std::string &path)
 	}
 	std::fclose(f);
 	std::string s(line);
-	// メモ帳などが付ける BOM を落とす。これがあると場所を見失う
+	// Удаляем метку BOM, которую добавляет «Блокнот» и подобные редакторы — из-за неё путь не распознаётся
 	if (s.size() >= 3 && (unsigned char)s[0] == 0xef && (unsigned char)s[1] == 0xbb &&
 	    (unsigned char)s[2] == 0xbf)
 		s.erase(0, 3);
@@ -49,7 +53,8 @@ inline std::string read_roms_pointer(const std::string &path)
 	return s;
 }
 
-// 利用者が選んだ ROM 置き場を、設定の場所の roms.txt に書く（次からは gui もプラグインもそこを見る）
+// Записывает выбранный пользователем каталог с ROM-файлами в roms.txt в папке настроек
+// (после этого его автоматически используют и gui, и плагины)
 inline bool write_roms_pointer(const std::string &dir, std::string &err)
 {
 	const std::string conf = ensure_config_dir();
@@ -68,25 +73,30 @@ inline bool write_roms_pointer(const std::string &dir, std::string &err)
 	return true;
 }
 
-// ROM 置き場を探す。見つかった場所を返す。無ければ空で、探した場所が tried に 1 行ずつ入る。
-// image_dir は実行ファイル（プラグインなら DLL）の場所。with_cwd なら今の作業フォルダの roms も見る（gui）
+// Ищет каталог с ROM-файлами. Возвращает найденный путь или пустую строку (проверенные пути
+// построчно записываются в tried). image_dir — каталог исполняемого файла (или DLL плагина).
+// Если with_cwd == true, дополнительно проверяется подпапка roms в текущем рабочем каталоге (для gui)
 inline std::string find_roms(const std::string &image_dir, bool with_cwd, std::string &tried)
 {
 	std::vector<std::string> cand;
 
-	// 1. 環境変数。一番強い
+	// 1. В первую очередь проверяем корневой каталог программы (на уровень выше bin/)
+	if (!image_dir.empty()) {
+		cand.push_back(join(image_dir, "../roms"));
+		cand.push_back(join(image_dir, ".."));
+		const std::string root_note = read_roms_pointer(join(image_dir, "../roms.txt"));
+		if (!root_note.empty())
+			cand.push_back(root_note);
+	}
+
+	// 2. Переменная среды S_MU2000_ROMS
 	const std::string ev = env("S_MU2000_ROMS");
 	if (!ev.empty())
 		cand.push_back(ev);
 
-	// 2. The user's own files, before the bundle's. A copy the user put there
-	//    is the one they chose, while a bundle copy only exists because a
-	//    build baked it in -- so theirs wins when both are present.
+	// 3. Пользовательские каталоги настроек
 	const std::string local = config_dir();
 	if (!local.empty()) {
-		// A note naming the directory. Someone using this from a DAW has nowhere
-		// to set an environment variable, so one line here (roms.txt) does it;
-		// the GUI writes it when the user picks the folder
 		const std::string note = read_roms_pointer(join(local, "roms.txt"));
 		if (!note.empty())
 			cand.push_back(note);
@@ -97,17 +107,12 @@ inline std::string find_roms(const std::string &image_dir, bool with_cwd, std::s
 	if (!home.empty())
 		cand.push_back(join(home, "Documents/S-MU2000/roms"));
 
-	// 3. Next to the binary, which is where a checkout works from rather than
-	//    an install
+	// 4. Каталог самого исполняемого файла (bin/) и ../Resources
 	if (!image_dir.empty()) {
-		// 3a. バンドルの Resources。<名前>.vst3/Contents/x86_64-win/ に DLL がいるので 1 つ上
-		//     (macOS puts the binary in Contents/MacOS, also one level up)
 		cand.push_back(join(image_dir, "../Resources"));
 		cand.push_back(join(image_dir, "../Resources/roms"));
-		// 3b. すぐ横
 		cand.push_back(join(image_dir, "roms"));
 		cand.push_back(image_dir);
-		// 3c. 場所を書いた紙
 		const std::string notes[2] = { join(image_dir, "../Resources/roms.txt"), join(image_dir, "roms.txt") };
 		for (const std::string &p : notes) {
 			const std::string s = read_roms_pointer(p);
@@ -116,13 +121,11 @@ inline std::string find_roms(const std::string &image_dir, bool with_cwd, std::s
 		}
 	}
 
-	// 4. 今の作業フォルダの roms（gui を roms の横から起動したとき）
+	// 5. Подпапка roms в текущем рабочем каталоге (если gui запущен рядом с roms)
 	if (with_cwd)
 		cand.push_back("roms");
 
-	// 5. The machine-wide places. Put the ROMs here once and every user of the
-	//    machine, and every instance of either plug-in, finds them. This program
-	//    never writes here: creating it takes the rights to
+	// 6. Общесистемные каталоги (общие для всех пользователей компьютера)
 	const std::string shared = shared_config_dir();
 	if (!shared.empty()) {
 		const std::string note = read_roms_pointer(join(shared, "roms.txt"));
@@ -133,9 +136,8 @@ inline std::string find_roms(const std::string &image_dir, bool with_cwd, std::s
 	}
 
 	for (const std::string &c : cand) {
-		// fs::path from ANSI bytes throws on a code page that is not UTF-8
-		// (cp1251 and friends), which killed the search before it looked
-		// next to the binary. Build it through wchar_t instead
+		// Преобразование fs::path из байтов ANSI в локалях, отличных от UTF-8 (например, cp1251),
+		// вызывает исключение и прерывает поиск. Поэтому строим путь через wchar_t
 		const fs::path p = path_from_ansi(full_path(c));
 		if (has_roms(p))
 			return path_to_ansi(p);
@@ -144,7 +146,8 @@ inline std::string find_roms(const std::string &image_dir, bool with_cwd, std::s
 	return {};
 }
 
-// 利用者が選んだ場所が ROM 置き場か。そのものか、その下の roms なら、その場所を返す（違えば空）
+// Проверяет, содержит ли выбранный пользователем каталог ROM-файлы (сам каталог или подпапка roms).
+// Возвращает валидный путь или пустую строку
 inline std::string accept_roms_choice(const std::string &picked)
 {
 	if (picked.empty())
