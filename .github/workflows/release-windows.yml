@@ -127,7 +127,7 @@ jobs:
           Windows: распакуйте архив и запустите bin/gui.exe. MSYS2 не требуется (статическая линковка).
           EOF
           done
-          (cd artifacts/dist-windows && zip -r ../../S-MU2000-windows-x64.zip .)
+          (cd artifacts/dist-windows && zip -r ../../S-MU2000-RU-windows-x64.zip .)
           ls -la S-MU2000-*
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3 pinned
         with:
@@ -147,5 +147,5 @@ jobs:
             [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
           fail_on_unmatched_files: false
           files: |
-            S-MU2000-windows-x64.zip
+            S-MU2000-RU-windows-x64.zip
            
