@@ -115,7 +115,7 @@ jobs:
           # не должны попадать в наши бинарные файлы.
           curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
-          VERSION="$(git rev-parse --short HEAD)" APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool dist-linux.AppDir S-MU2000-x86_64.AppImage
+          VERSION="$(git rev-parse --short HEAD)" APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool dist-linux.AppDir S-MU2000-RU-x86_64.AppImage
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 pinned
         with:
           name: dist-linux
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 pinned
         with:
           name: linux-appimage
-          path: S-MU2000-x86_64.AppImage
+          path: S-MU2000-RU-x86_64.AppImage
   publish:
     needs: [freshness, pkg-linux]
     if: needs.freshness.outputs.build == 'true'
@@ -161,13 +161,13 @@ jobs:
           собственного MU2000 и укажите программе путь к папке (через аргумент запуска,
           файл roms.txt или переменную S_MU2000_ROMS). Пошагово: $MANUAL_URL («Preparing the ROMs»).
 
-          Linux: выполните chmod +x S-MU2000-x86_64.AppImage для запуска GUI; в архиве tar.gz
+          Linux: выполните chmod +x S-MU2000-RU-x86_64.AppImage для запуска GUI; в архиве tar.gz
             находятся bin/ (render/live/...) и plugins/ (VST3/CLAP) для DAW и командной строки.
           EOF
           done
-          (cd artifacts/dist-linux && tar czf ../../S-MU2000-linux-x64.tar.gz .)
-          find artifacts -name '*.AppImage' -exec mv -f {} ./S-MU2000-x86_64.AppImage \;
-          chmod +x S-MU2000-x86_64.AppImage
+          (cd artifacts/dist-linux && tar czf ../../S-MU2000-RU-linux-x64.tar.gz .)
+          find artifacts -name '*.AppImage' -exec mv -f {} ./S-MU2000-RU-x86_64.AppImage \;
+          chmod +x S-MU2000-RU-x86_64.AppImage
           ls -la S-MU2000-*
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3 pinned
         with:
@@ -187,5 +187,5 @@ jobs:
             [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
           fail_on_unmatched_files: false
           files: |
-            S-MU2000-linux-x64.tar.gz
-            S-MU2000-x86_64.AppImage
+            S-MU2000-RU-linux-x64.tar.gz
+            S-MU2000-RU-x86_64.AppImage
