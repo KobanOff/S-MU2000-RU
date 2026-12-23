@@ -1,27 +1,25 @@
 // license:BSD-3-Clause
 //
-// What a ROM directory has to hold, and how to bring a set of them into place.
+// Что должно находиться в каталоге ROM и как разместить набор этих файлов на месте.
 //
-// Two callers, one list, so the two cannot drift apart:
+// Два вызывающих модуля, один список, чтобы они не расходились друг с другом:
 //
-//   src/vst3/engine.cpp   picks the first directory holding a whole set. That
-//                         engine runs the VST3, the AUv2 and the AUv3 alike.
-//   src/auv3/main_app.mm  copies a set into the AUv3 extension's own
-//                         Application Support directory, which is the only
-//                         place outside the bundle a sandboxed extension may
-//                         read.
+//   src/vst3/engine.cpp   выбирает первый каталог, содержащий полный набор. Этот
+//                         движок обслуживает одновременно VST3, AUv2 и AUv3.
+//   src/auv3/main_app.mm  копирует набор в собственный каталог Application Support
+//                         расширения AUv3 — это единственное место за пределами пакета,
+//                         откуда изолированное в песочнице расширение может читать данные.
 //
-// The images are Yamaha's, so they are in no build anybody hands out: the
-// user brings their own dump and the plug-in finds it in its per-user
-// settings directory (config_dir() in compat/paths.h). A local build can still
-// bake them into the bundle (make auv3 AUV3_ROMS=roms) when it helps to
-// develop against.
+// Образы принадлежат Yamaha, поэтому ни в одну сборку они не входят: пользователь
+// использует собственный дамп, а плагин находит его в пользовательском каталоге
+// настроек (config_dir() в compat/paths.h). Локальная сборка всё же может вшить
+// их в пакет (make auv3 AUV3_ROMS=roms), когда это удобно для разработки.
 //
-// Header-only on purpose: the AUv3 container app links nothing but Cocoa, so a
-// .cpp of its own would drag the whole emulator into it. std::filesystem needs
-// no library of its own on any of the toolchains this project builds with
-// (verified on Apple clang and MinGW-w64, which is where an extra
-// -lstdc++fs would otherwise be needed).
+// Намеренно оформлено только в виде заголовочного файла: контейнерное приложение
+// AUv3 не компонуется ни с чем, кроме Cocoa, поэтому собственный .cpp потянул бы
+// за собой весь эмулятор. std::filesystem не требует отдельной библиотеки ни в одном
+// из наборов инструментов проекта (проверено на Apple clang и MinGW-w64, где иначе
+// потребовался бы дополнительный флаг -lstdc++fs).
 
 #ifndef S_MU2000_ROMS_DIR_H
 #define S_MU2000_ROMS_DIR_H
@@ -37,24 +35,24 @@
 
 namespace smu2000 {
 
-// Not at global scope: this header goes into the plug-in, the AU and the AUv3
-// container app alike, and a bare alias there would land in all of them
+// Не в глобальной области видимости: этот заголовок включается в плагин, AU и
+// контейнерное приложение AUv3, и обычный псевдоним там попал бы во все эти модули
 namespace fs = std::filesystem;
 
-// The four 8MB wave ROMs, in load_wave()'s order. mu2000::WAVE_ROM_NAMES is
-// defined from these, so the names live here only
+// Четыре Wave ROM по 8 МБ в порядке загрузки load_wave(). Массив mu2000::WAVE_ROM_NAMES
+// определяется из них, поэтому имена задаются только здесь
 inline constexpr const char *const kWaveRomNames[4] = {
 	"xv364a0.ic49", "xv365a0.ic50", "xw848a0.ic53", "xw849a0.ic54"
 };
 
-// The sizes the loader insists on (read_file() in src/mu2000.cpp)
-inline constexpr unsigned long long kProgramRomBytes = 0x400000;   // 4MB
-inline constexpr unsigned long long kWaveRomBytes    = 0x800000;   // 8MB each
+// Размеры, на которых настаивает загрузчик (read_file() в src/mu2000.cpp)
+inline constexpr unsigned long long kProgramRomBytes = 0x400000;   // 4 МБ
+inline constexpr unsigned long long kWaveRomBytes    = 0x800000;   // 8 МБ каждый
 
-// A path is a path, never a string with a separator in it. Everything here
-// takes and returns fs::path; std::string appears only for human-readable
-// reasons (the `why`, log lines, window text). Callers convert once at the
-// boundary -- from NSURL, from config_dir() -- and never spell a separator.
+// Путь — это путь, а не строка с разделителем внутри. Всё здесь принимает и
+// возвращает fs::path; std::string используется только для читаемых человеком сообщений
+// (переменная `why`, строки лога, текст окна). Вызывающий код выполняет преобразование
+// один раз на границе — из NSURL, из config_dir() — и никогда не пишет разделитель.
 inline std::vector<fs::path> roms_required()
 {
 	std::vector<fs::path> out{ fs::path("mu2000_flash.bin") };
@@ -63,20 +61,20 @@ inline std::vector<fs::path> roms_required()
 	return out;
 }
 
-// The files that are wanted but not needed. The engine carries substitutes for
-// both, so it says so in the log and plays on without them (src/vst3/engine.cpp)
+// Файлы, которые желательны, но не обязательны. Движок содержит замены для обоих,
+// поэтому сообщает об этом в логе и продолжает работу без них (src/vst3/engine.cpp)
 inline std::vector<fs::path> roms_optional()
 {
 	return { fs::path("standin") / "sin-table.bin", fs::path("hd44780u_b04.bin"),
 	         fs::path("standin") / "hd44780u_b04.bin" };
 }
 
-// What is missing, in the order of roms_required(). Empty means the directory
-// can play. Paths come back relative, so a message can be shown next to the
-// directory it is about.
+// Чего не хватает, в порядке списка roms_required(). Пустой список означает, что
+// каталог готов к работе. Пути возвращаются относительными, чтобы сообщение можно
+// было показать рядом с тем каталогом, к которому оно относится.
 //
-// The checks use error codes, never throwing: a missing file, a wrong size
-// and an unreadable directory all just mean "not here".
+// Проверки используют коды ошибок без выброса исключений: отсутствующий файл, неверный
+// размер и нечитаемый каталог одинаково означают «здесь нет».
 inline std::vector<fs::path> roms_missing(const fs::path &dir)
 {
 	std::vector<fs::path> out;
@@ -95,8 +93,8 @@ inline std::vector<fs::path> roms_missing(const fs::path &dir)
 	return out;
 }
 
-// True when the directory holds a whole set. This is the test the ROM search
-// uses: a half-finished directory must not shadow a complete one
+// Истина, когда каталог содержит полный набор. Именно эту проверку использует поиск
+// ROM: неполный каталог не должен перекрывать собой полный
 inline bool has_roms(const fs::path &dir)
 {
 	return !dir.empty() && roms_missing(dir).empty();
@@ -104,10 +102,10 @@ inline bool has_roms(const fs::path &dir)
 
 namespace detail {
 
-// One file, through a temporary name. The rename is atomic, so a copy cut
-// short leaves no half-written image that a later size check could mistake
-// for a whole one. Paths in, paths throughout; the only string here is the
-// human-readable reason, built once at the point of failure.
+// Один файл через временное имя. Переименование атомарно, поэтому прерванное
+// копирование не оставляет недописанный образ, который последующая проверка размера
+// могла бы принять за целый. На входе пути, везде пути; единственная строка здесь —
+// понятная человеку причина ошибки, формируемая один раз в точке сбоя.
 inline bool copy_file(const fs::path &from, const fs::path &to, std::string &why)
 {
 	std::error_code ec;
@@ -126,8 +124,8 @@ inline bool copy_file(const fs::path &from, const fs::path &to, std::string &why
 		why = "cannot copy " + from.string() + " to " + to.string() + ": " + what;
 		return false;
 	}
-	// Replaces the destination atomically: a reader never sees a half-written
-	// file, failed or not.
+	// Заменяет целевой файл атомарно: читающий поток никогда не увидит недописанный
+	// файл, независимо от того, завершилась ли операция с ошибкой или успешно.
 	fs::rename(tmp, to, ec);
 	if (ec) {
 		const std::string what = ec.message();
@@ -140,14 +138,15 @@ inline bool copy_file(const fs::path &from, const fs::path &to, std::string &why
 
 } // namespace detail
 
-// Copies the images the engine opens out of one ROM directory into another,
-// making the destination as it goes.
+// Копирует образы, которые открывает движок, из одного каталога ROM в другой,
+// создавая целевой каталог по мере необходимости.
 //
-// A dump folder usually holds more than this needs (bank images, patches, the
-// updater), so only the files the loader reads are taken: 36MB rather than a
-// whole tree. Returns false with a reason in `why` when a required file cannot
-// be read or written; the optional ones are copied when they are there and
-// skipped when they are not, which is what the engine makes of them anyway
+// Папка дампа обычно содержит больше файлов, чем нужно (образы банков, патчи,
+// программу обновления), поэтому берутся только те файлы, которые читает загрузчик:
+// 36 МБ вместо всего дерева каталогов. Возвращает false с причиной в `why`, если
+// обязательный файл не удаётся прочитать или записать; необязательные файлы копируются
+// при их наличии и пропускаются при отсутствии — так же с ними поступает и движок
+//
 inline bool install_roms(const fs::path &from, const fs::path &to, std::string &why)
 {
 	if (!has_roms(from)) {
@@ -164,7 +163,7 @@ inline bool install_roms(const fs::path &from, const fs::path &to, std::string &
 		if (!detail::copy_file(from / rel, to / rel, why))
 			return false;
 	for (const fs::path &rel : roms_optional())
-		detail::copy_file(from / rel, to / rel, why);   // best effort
+		detail::copy_file(from / rel, to / rel, why);   // по возможности
 	return true;
 }
 
