@@ -93,13 +93,13 @@ inline int lang_index(lang l) { return int(l); }
 inline const char *lang_code(lang l)
 {
 	const int i = int(l);
-	return (i >= 0 && i < NLANG) ? LANG_CODES[i] : LANG_CODES[1];
+	return (i >= 0 && i < NLANG) ? LANG_CODES[i] : LANG_CODES[2];
 }
 
 inline const char *lang_name(lang l)
 {
 	const int i = int(l);
-	return (i >= 0 && i < NLANG) ? LANG_NAMES[i] : LANG_NAMES[1];
+	return (i >= 0 && i < NLANG) ? LANG_NAMES[i] : LANG_NAMES[2];
 }
 
 // Строгое сопоставление для --lang и editor.ini (опечатка должна быть видна, поэтому
@@ -209,7 +209,7 @@ inline lang locale_default_lang()
 		if (i >= 0)
 			return lang(i);
 	}
-	return lang::en;
+	return lang::ru;
 }
 
 // editor.ini находится рядом с gui.ini (compat/paths.h); выпадающий список справки
@@ -246,7 +246,7 @@ namespace lang_detail {
 
 inline lang &slot()
 {
-	static lang s = lang::en;
+	static lang s = lang::ru;
 	return s;
 }
 inline bool &ready()
@@ -270,7 +270,7 @@ inline void resolve()
 	if (ready())
 		return;
 	ready() = true;
-	lang l = lang::en;
+	lang l = lang::ru;
 	if (!flag().empty()) {
 		if (lang_try_parse(flag().c_str(), l)) {
 			slot() = l;
@@ -320,7 +320,7 @@ inline void apply_ini_lang(const char *code)
 {
 	if (lang_pinned())
 		return;
-	lang l = lang::en;
+	lang l = lang::ru;
 	if (lang_try_parse(code, l))
 		lang_detail::slot() = l;
 }
@@ -332,7 +332,7 @@ inline void apply_ini_lang(const char *code)
 // предупреждение и ничего не закрепляют, откатываясь к ini, а затем к системной локали.
 inline void pin_flag_lang(const char *code)
 {
-	lang l = lang::en;
+	lang l = lang::ru;
 	if (!code || !*code)
 		return;
 	if (!lang_try_parse(code, l)) {
