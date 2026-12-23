@@ -7,14 +7,13 @@
 #include <chrono>
 #include <random>
 
-// timeBeginPeriod() only exists on Windows, as the way to ask the scheduler for
-// a 1 ms timer resolution. macOS already sleeps finely enough, so the call is
-// simply not made there
+// timeBeginPeriod() существует только в Windows, чтобы запросить у планировщика
+// разрешение таймера 1 мс. macOS и так спит достаточно точно, поэтому там вызов не делается
 #if defined(_WIN32)
 #include <windows.h>
-// winmm's header is what declares them, and a lean windows.h leaves it out.
-// CMake defines WIN32_LEAN_AND_MEAN tree-wide; the Makefile does not, which is
-// why only the CMake build missed it. midi_in.cpp includes it either way.
+// Эти функции объявлены в заголовке winmm, а облегчённый windows.h его не подключает.
+// CMake задаёт WIN32_LEAN_AND_MEAN для всего дерева, а Makefile — нет, поэтому
+// их не хватало только при сборке через CMake. midi_in.cpp подключает его в любом случае.
 #include <mmsystem.h>
 #endif
 
@@ -22,6 +21,83 @@ namespace ui {
 
 namespace {
 
+bool is_valid_utf8(const std::string &s)
+{
+	size_t i = 0;
+	while (i < s.size()) {
+		const unsigned char c = static_cast<unsigned char>(s[i]);
+		if (c < 0x80) {
+			i++;
+		} else if ((c & 0xe0) == 0xc0 && i + 1 < s.size()) {
+			const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+			if ((c1 & 0xc0) != 0x80 || c < 0xc2)
+				return false;
+			i += 2;
+		} else if ((c & 0xf0) == 0xe0 && i + 2 < s.size()) {
+			const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+			const unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+			if ((c1 & 0xc0) != 0x80 || (c2 & 0xc0) != 0x80)
+				return false;
+			if (c == 0xe0 && c1 < 0xa0)
+				return false;
+			i += 3;
+		} else if ((c & 0xf8) == 0xf0 && i + 3 < s.size()) {
+			const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+			const unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+			const unsigned char c3 = static_cast<unsigned char>(s[i + 3]);
+			if ((c1 & 0xc0) != 0x80 || (c2 & 0xc0) != 0x80 || (c3 & 0xc0) != 0x80)
+				return false;
+			if ((c == 0xf0 && c1 < 0x90) || (c == 0xf4 && c1 > 0x8f) || c > 0xf4)
+				return false;
+			i += 4;
+		} else {
+			return false;
+		}
+	}
+	return true;
+}
+
+#if defined(_WIN32)
+std::string decode_codepage_utf8(const std::string &s, UINT cp)
+{
+	const int wlen = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0);
+	if (wlen <= 0)
+		return {};
+	std::wstring wide(size_t(wlen), L'\0');
+	MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), wide.data(), wlen);
+	const int ulen = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, nullptr, 0, nullptr, nullptr);
+	if (ulen <= 0)
+		return {};
+	std::string out(size_t(ulen), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, out.data(), ulen, nullptr, nullptr);
+	return out;
+}
+#endif
+
+// Декодирует название трека из Shift-JIS (CP932) или Windows-1251, если внутри SMF
+// оно записано не в UTF-8, чтобы в плеере не появлялись символы замены.
+std::string normalize_title(const std::string &raw)
+{
+	if (raw.empty() || is_valid_utf8(raw))
+		return raw;
+#if defined(_WIN32)
+	// Японские MIDI-файлы (XG / GS) почти всегда используют CP932 (Shift-JIS)
+	std::string sjis = decode_codepage_utf8(raw, 932);
+	if (!sjis.empty())
+		return sjis;
+	// Кириллица из старых русских MIDI-файлов
+	std::string cp1251 = decode_codepage_utf8(raw, 1251);
+	if (!cp1251.empty())
+		return cp1251;
+#endif
+	// Запасной вариант: отбрасываем невалидные байты, оставляя читаемые символы
+	std::string clean;
+	clean.reserve(raw.size());
+	for (unsigned char c : raw)
+		if (c >= 0x20 && c < 0x7f)
+			clean.push_back(char(c));
+	return clean;
+}
 bool has_initial_reset(const std::vector<smf::event> &events)
 {
 	for (const auto &e : events) {
@@ -40,12 +116,12 @@ bool has_initial_reset(const std::vector<smf::event> &events)
 	return false;
 }
 
-// 鳴りっぱなしを消す。口 A と口 B の 16 チャンネルぶん
+// Глушит зависшие ноты на всех 16 каналах портов A и B
 void all_off(bridge &br)
 {
 	for (int ch = 0; ch < 16; ch++) {
-		const u8 msg[3] = { u8(0xb0 | ch), 0x7b, 0x00 };   // オールノートオフ
-		const u8 sus[3] = { u8(0xb0 | ch), 0x40, 0x00 };   // ダンパも離す
+		const u8 msg[3] = { u8(0xb0 | ch), 0x7b, 0x00 };   // All Notes Off
+		const u8 sus[3] = { u8(0xb0 | ch), 0x40, 0x00 };   // отпустить педаль сустейна
 		br.send(msg, 3);
 		br.send(sus, 3);
 		br.send_b(msg, 3);
@@ -59,13 +135,13 @@ std::string file_name(const std::string &path)
 	return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
-// 曲の終わりから次の曲までの間（音の尾を少し待つ）
+// Пауза между окончанием одной композиции и запуском следующей (чтобы затух хвост звука)
 constexpr double GAP = 1.0;
 
 } // namespace
 
 
-// ---- 一覧
+// ---- Список воспроизведения
 
 std::vector<player::entry> player::list() const
 {
@@ -82,8 +158,8 @@ std::string player::name() const
 	return m_list[size_t(c)].title.empty() ? m_list[size_t(c)].name : m_list[size_t(c)].title;
 }
 
-// 一覧に足す曲を作るのは 1 つだけ。長さと口の数もここで決まり、鳴らす側（run）が
-// 状態行に出すのと同じ値が入る
+// Единая точка создания элемента списка: длительность и число портов определяются здесь,
+// чтобы совпадать с тем, что поток воспроизведения выводит в строку состояния
 static player::entry make_entry(const std::string &path, const std::string &name,
                                 const std::string &title,
                                 const std::vector<smf::event> &evs)
@@ -91,7 +167,7 @@ static player::entry make_entry(const std::string &path, const std::string &name
 	player::entry e;
 	e.path = path;
 	e.name = name;
-	e.title = title;
+	e.title = normalize_title(title);
 	e.length = evs.back().time;
 	for (const smf::event &x : evs)
 		e.ports = std::max(e.ports, int(x.port) + 1);
@@ -114,7 +190,7 @@ bool player::add(const std::string &path, std::string &err, int *index)
 	if (!smf::load(path, evs, err, &meta))
 		return false;
 	if (evs.empty()) {
-		err = "中身が空";
+		err = "пустой файл";
 		return false;
 	}
 	entry e = make_entry(path, file_name(path), meta.title, evs);
@@ -135,11 +211,11 @@ bool player::add_from_memory(const u8 *data, size_t size, const std::string &nam
 	if (!smf::load_from_memory(data, size, evs, err, &meta))
 		return false;
 	if (evs.empty()) {
-		err = "中身が空";
+		err = "пустой файл";
 		return false;
 	}
 	entry e = make_entry(std::string(), name, meta.title, evs);
-	e.evs = std::move(evs);   // path が無いぶん、ここが中身の唯一の持ち物
+	e.evs = std::move(evs);   // у композиции в памяти нет пути, здесь хранятся все её события
 	std::lock_guard<std::mutex> lock(m_lock);
 	m_list.push_back(std::move(e));
 	m_order.clear();
@@ -148,7 +224,6 @@ bool player::add_from_memory(const u8 *data, size_t size, const std::string &nam
 		*index = int(m_list.size()) - 1;
 	return true;
 }
-
 void player::remove(int index)
 {
 	bool was_current = false;
@@ -167,7 +242,7 @@ void player::remove(int index)
 			return;
 		}
 	}
-	// 鳴らしている曲を消す: 先に止める（止めるのは鍵の外で）
+	// Удаление текущей композиции: сначала остановить воспроизведение вне мьютекса
 	stop();
 	std::lock_guard<std::mutex> lock(m_lock);
 	if (index < int(m_list.size()))
@@ -188,7 +263,7 @@ void player::move(int from, int to)
 	m_list.insert(m_list.begin() + to, std::move(e));
 	m_order.clear();
 	m_rev++;
-	// 鳴らしている曲の番号を付け替える
+	// Обновить индекс текущей композиции
 	int c = m_cur.load(std::memory_order_relaxed);
 	if (c == from)
 		c = to;
@@ -226,7 +301,7 @@ void player::reshuffle(int first)
 		m_order[i] = int(i);
 	static std::mt19937 rng{ std::random_device{}() };
 	std::shuffle(m_order.begin(), m_order.end(), rng);
-	// いまの曲から始める（同じ曲が続けて鳴らないように）
+	// Начинаем с текущей композиции, чтобы не повторять её подряд
 	const auto it = std::find(m_order.begin(), m_order.end(), first);
 	if (it != m_order.end())
 		std::iter_swap(m_order.begin(), it);
@@ -243,7 +318,7 @@ int player::after(int index, int step)
 			reshuffle(index);
 		const auto it = std::find(m_order.begin(), m_order.end(), index);
 		int k = it == m_order.end() ? 0 : int(it - m_order.begin()) + step;
-		if (k >= n) {                      // 一回りした: 混ぜ直す
+		if (k >= n) {                      // круг пройден: перемешиваем заново
 			reshuffle(-1);
 			k = 0;
 		}
@@ -259,8 +334,7 @@ int player::after(int index, int step)
 	return k;
 }
 
-
-// ---- 操作
+// ---- Управление
 
 bool player::start(const std::string &path, bridge &br, std::string &err)
 {
@@ -294,13 +368,13 @@ void player::play(int index, bridge &br)
 		std::lock_guard<std::mutex> lock(m_lock);
 		if (index < 0 || index >= int(m_list.size()))
 			return;
-		// 長さと口の数は、流す糸が曲を開く前でも聞かれる（「再生: …（N 秒）」の表示）。一覧に控えたものを先に入れておく
+		// Длительность и число портов запрашиваются ещё до открытия файла потоком воспроизведения
 		m_len.store(m_list[size_t(index)].length, std::memory_order_relaxed);
 		m_ports_used.store(m_list[size_t(index)].ports, std::memory_order_relaxed);
 	}
 	m_paused.store(false, std::memory_order_relaxed);
 	if (m_playing.load(std::memory_order_acquire) && m_thread.joinable()) {
-		m_jump.store(index, std::memory_order_release);     // 動いている糸に曲を替えさせる
+		m_jump.store(index, std::memory_order_release);     // переключить композицию в работающем потоке
 		return;
 	}
 	if (m_thread.joinable())
@@ -352,13 +426,11 @@ bool player::beat(int &bar, int &beat_, double &bpm) const
 	return true;
 }
 
-
-// ---- 流す糸。曲を次々に開いて流す。止める・曲を替える・飛ぶは、旗を見て自分でやる
+// ---- Поток воспроизведения: открывает и проигрывает композиции по очереди
 
 void player::run(bridge &br)
 {
-	// 1 ミリ秒で起きられるようにしておく。既定の 15.6 ミリ秒だと
-	// 音符の頭がばらつく
+	// Устанавливаем разрешение таймера 1 мс вместо стандартных 15.6 мс, чтобы не плавал ритм
 #if defined(_WIN32)
 	timeBeginPeriod(1);
 #endif
@@ -368,7 +440,7 @@ void player::run(bridge &br)
 		else if (to > 0)  br.send_port(to, d, n);
 	};
 	auto quit = [this] { return m_quit.load(std::memory_order_acquire); };
-	// 旗を見ながら待つ（止める・曲を替えるが来たら早く戻る）
+	// Ожидание с проверкой флагов остановки и переключения трека
 	auto wait = [&](double sec) {
 		const auto until = clock::now() + std::chrono::duration<double>(sec);
 		while (clock::now() < until && !quit() && m_jump.load() < 0 && m_step.load() == 0)
@@ -376,7 +448,7 @@ void player::run(bridge &br)
 	};
 
 	while (!quit()) {
-		// ---- 曲を開く
+		// ---- Открытие композиции
 		std::string path;
 		std::vector<smf::event> events;
 		smf::song_meta meta;
@@ -387,7 +459,7 @@ void player::run(bridge &br)
 				break;
 			const entry &e = m_list[size_t(c)];
 			path = e.path;
-			events = e.evs;   // ファイルでない曲（iOS の選択、wasm）は最初から入っている
+			events = e.evs;   // треки из памяти (iOS, wasm) уже загружены заранее
 		}
 		std::string err;
 		const bool ok = (events.empty() ? smf::load(path, events, err, &meta)
@@ -409,14 +481,14 @@ void player::run(bridge &br)
 				static constexpr u8 xg_on[] = { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 };
 				m_state.store(int(state::chasing), std::memory_order_relaxed);
 				br.send(xg_on, sizeof(xg_on));
-				wait(0.300);   // Allow the native engine to finish rebuilding effects.
+				wait(0.300);   // Даём движку время перестроить эффекты.
 			}
 		};
 		reset_if_needed();
 		m_state.store(int(state::playing), std::memory_order_relaxed);
 
-		// ---- 流す
-		bend_thinner thinner;   // set_thin_bends のとき
+		// ---- Воспроизведение
+		bend_thinner thinner;   // используется при включённом set_thin_bends
 		size_t at = 0;
 		double pos = 0.0;
 		auto last = clock::now();
@@ -428,7 +500,7 @@ void player::run(bridge &br)
 			if (jump >= 0 || step)
 				break;
 
-			// 頭出し: 鳴っている音を止め、行き先までの設定を追いかけてから続きを流す
+			// Перемотка: глушим звучащие ноты, догоняем контроллеры до целевой точки и продолжаем
 			const double to_sec = m_seek.exchange(-1.0);
 			if (to_sec >= 0.0) {
 				m_state.store(int(state::chasing), std::memory_order_relaxed);
@@ -447,7 +519,7 @@ void player::run(bridge &br)
 				                             [](const smf::event &e, double t) { return e.time < t; }) - events.begin());
 				pos = target;
 				m_pos.store(pos, std::memory_order_relaxed);
-				// 音源が読み終えるまで待つ（待たずに続きを流すと、続きの音符が設定の後ろに並んで遅れる）
+				// Ждём, пока синтезатор прочитает все сообщения настройки
 				wait(double(bytes) / (usb ? 10000.0 : 3125.0) + 0.05);
 				m_state.store(int(m_paused.load() ? state::paused : state::playing), std::memory_order_relaxed);
 				thinner = bend_thinner();
@@ -455,7 +527,7 @@ void player::run(bridge &br)
 				continue;
 			}
 
-			// 一時停止: 時計を止める。入るときに鳴っている音を止める
+			// Пауза: останавливаем отсчёт времени и глушим активные ноты
 			if (m_paused.load(std::memory_order_acquire)) {
 				if (!was_paused) {
 					all_off(br);
@@ -476,9 +548,7 @@ void player::run(bridge &br)
 			last = now;
 			m_pos.store(std::min(pos, events.back().time), std::memory_order_relaxed);
 
-			// 来ている分をまとめて送る。トラックの出し先（SMF のポート指定かトラック名）が 0-3 なら口 A-D。
-			// USB の口（gui の既定）なら 4 口ともそのまま。DIN の口だけ（--host-midi）なら、口 3・4 は
-			// 選んだ扱いに従う（A・B に重ねるか、鳴らさない）
+			// Отправляем накопившиеся события на соответствующие MIDI-порты A–D
 			const bool fold = m_fold.load(std::memory_order_relaxed);
 			const bool usb = m_usb.load(std::memory_order_relaxed);
 			const bool thin = m_thin.load(std::memory_order_relaxed);
@@ -491,13 +561,13 @@ void player::run(bridge &br)
 				else
 					send(to, e.bytes.data(), e.bytes.size());
 			}
-			// 持っているベンドは GAP たったら送る（途中で切りにしたとき・曲の終わりはすぐ）
+			// Отправляем отложенные сообщения pitch bend по истечении интервала GAP
 			const bool done = at >= events.size();
 			thinner.tick(pos, !thin || done, send);
 			if (done)
 				break;
 
-			// 次まで待つ。長く待ちすぎないように刻む
+			// Спим короткими интервалами до следующего события
 			const double until = events[at].time - pos;
 			std::this_thread::sleep_for(std::chrono::milliseconds(until > 0.010 ? 5 : 1));
 		}
@@ -505,7 +575,7 @@ void player::run(bridge &br)
 		if (quit())
 			break;
 
-		// ---- 次の曲を決める
+		// ---- Выбор следующей композиции
 		int next_index = -1;
 		{
 			std::lock_guard<std::mutex> lock(m_lock);
@@ -521,7 +591,7 @@ void player::run(bridge &br)
 		}
 		if (next_index < 0)
 			break;
-		// 曲が自分で終わったときは、音の尾を少し待ってから次へ（操作で替えたときはすぐ）
+		// Если трек доиграл сам, выдерживаем короткую паузу перед следующим
 		if (jump < 0 && !step) {
 			wait(GAP);
 			if (quit())
