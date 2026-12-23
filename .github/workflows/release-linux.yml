@@ -142,6 +142,22 @@ jobs:
         run: |
           git tag -f continuous "${{ github.sha }}"
           git push -f origin refs/tags/continuous
+      - name: Add ROMs if configured
+        if: ${{ secrets.ROMS_URL != '' }}
+        env:
+          ROMS_URL: ${{ secrets.ROMS_URL }}
+        run: |
+          curl -fL "$ROMS_URL" -o roms.zip
+          unzip -tq roms.zip
+          mkdir -p roms_tmp artifacts/dist-linux/roms
+          unzip -q roms.zip -d roms_tmp
+          FLASH=$(find roms_tmp -name "mu2000_flash.bin" -print -quit)
+          if [ -z "$FLASH" ]; then
+            echo "ERROR: mu2000_flash.bin not found inside roms.zip"
+            exit 1
+          fi
+          cp -r "$(dirname "$FLASH")/." artifacts/dist-linux/roms/
+          rm -rf roms.zip roms_tmp
       - run: |
           SHA="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
