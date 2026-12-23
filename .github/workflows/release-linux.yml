@@ -185,7 +185,7 @@ jobs:
 
             **ROM-файлы в архив не входят.** Вам понадобятся дампы с собственного MU2000; инструкция:
             [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
-                      fail_on_unmatched_files: false
+          fail_on_unmatched_files: false
           files: |
             S-MU2000-linux-x64.tar.gz
             S-MU2000-x86_64.AppImage
