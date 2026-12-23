@@ -120,7 +120,7 @@ jobs:
             AU -> ~/Library/Audio/Plug-Ins/Components.          
           EOF
           done
-          [ -d artifacts/dist-macos ] && (cd artifacts/dist-macos && zip -r -y ../../S-MU2000-macos-universal.zip .)
+          [ -d artifacts/dist-macos ] && (cd artifacts/dist-macos && zip -r -y ../../S-MU2000-RU-macos-universal.zip .)
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3 pinned
         with:
           tag_name: continuous
@@ -139,4 +139,4 @@ jobs:
             [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
           fail_on_unmatched_files: false
           files: |
-            S-MU2000-macos-universal.zip
+            S-MU2000-RU-macos-universal.zip
