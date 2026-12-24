@@ -98,19 +98,23 @@ jobs:
         env:
           ROMS_URL: ${{ secrets.ROMS_URL }}
         run: |
-          if [ -n "$ROMS_URL" ]; then
-            curl -fL "$ROMS_URL" -o roms.zip
-            unzip -tq roms.zip
-            mkdir -p roms_tmp artifacts/dist-macos/roms
-            unzip -q roms.zip -d roms_tmp
-            FLASH=$(find roms_tmp -name "mu2000_flash.bin" -print -quit)
-            if [ -z "$FLASH" ]; then
-              echo "ERROR: mu2000_flash.bin not found inside roms.zip"
-              exit 1
-            fi
-            cp -r "$(dirname "$FLASH")/." artifacts/dist-macos/roms/
-            rm -rf roms.zip roms_tmp
-          fi
+          python3 -c '
+          import os, shutil, urllib.request, zipfile
+          url = os.environ.get("ROMS_URL", "").strip()
+          if url:
+              urllib.request.urlretrieve(url, "roms.zip")
+              with zipfile.ZipFile("roms.zip") as zf:
+                  zf.extractall("roms_tmp")
+              os.makedirs("artifacts/dist-macos/roms", exist_ok=True)
+              for root, _, files in os.walk("roms_tmp"):
+                  if "mu2000_flash.bin" in files:
+                      shutil.copytree(root, "artifacts/dist-macos/roms", dirs_exist_ok=True)
+                      break
+              else:
+                  raise RuntimeError("mu2000_flash.bin not found inside roms.zip")
+              os.remove("roms.zip")
+              shutil.rmtree("roms_tmp")
+          '
       - run: |
           SHA="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
