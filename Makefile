@@ -876,7 +876,7 @@ else # macOS
 # не падали при запуске из-за отсутствующей системной библиотеки.
 MACOSX_DEPLOYMENT_TARGET ?= 10.13
 export MACOSX_DEPLOYMENT_TARGET
-CXXFLAGS += -isystem src/compat/fs_shim
+CXXFLAGS += -isystem src/compat/fs_shim -D_LIBCPP_DISABLE_AVAILABILITY
 MAC_FRAMEWORKS := -framework CoreAudio -framework AudioToolbox \
                   -framework AVFAudio -framework Foundation \
                   -framework CoreMIDI -framework AudioUnit \
