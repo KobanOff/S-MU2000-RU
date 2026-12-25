@@ -48,8 +48,8 @@ jobs:
             echo "ручной запуск: выполняем сборку в любом случае"
             exit 0
           fi
-       HOST="github.com"
-       TAG_SHA="$(git ls-remote "https://x-access-token:${{ github.token }}@${HOST}/${{ github.repository }}.git" refs/tags/continuous | grep -v '\^{}' | head -1 | awk '{print $1}')"
+        HOST="github.com"
+        TAG_SHA="$(git ls-remote "https://x-access-token:${{ github.token }}@${HOST}/${{ github.repository }}.git" refs/tags/continuous | grep -v '\^{}' | head -1 | awk '{print $1}')"
           echo "тег continuous: ${TAG_SHA:-<отсутствует>}, текущий запуск: ${{ github.sha }}"
           if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" = "${{ github.sha }}" ]; then
             echo "build=false" >> "$GITHUB_OUTPUT"
