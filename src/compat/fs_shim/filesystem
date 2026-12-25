@@ -1,16 +1,6 @@
 #pragma once
 
 #if defined(__APPLE__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && (__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 101500)
-namespace ghc {
-namespace filesystem {
-class path;
-}
-}
-namespace std {
-namespace filesystem {
-using ::ghc::filesystem::path;
-}
-}
 #include "ghc_filesystem.hpp"
 namespace std {
 namespace filesystem {
