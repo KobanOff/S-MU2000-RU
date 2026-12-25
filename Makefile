@@ -870,13 +870,12 @@ else # macOS
 #
 # Для GUI дополнительно требуется окно — это AppKit (Cocoa) и CoreText для надписей панели.
 #
-# Минимальная версия macOS: 10.13 (High Sierra) по умолчанию для поддержки как старых
+# Минимальная версия macOS: 10.15 (Catalina) по умолчанию для поддержки как старых
 # Intel Mac, так и новых Apple Silicon (через Rosetta 2 или универсальный билд).
-# UniformTypeIdentifiers подключён как weak_framework, чтобы старые macOS (10.13–10.15)
-# не падали при запуске из-за отсутствующей системной библиотеки.
-MACOSX_DEPLOYMENT_TARGET ?= 10.13
+# UniformTypeIdentifiers подключён как weak_framework, чтобы macOS 10.15
+# не падала при запуске из-за отсутствующей системной библиотеки.
+MACOSX_DEPLOYMENT_TARGET ?= 10.15
 export MACOSX_DEPLOYMENT_TARGET
-CXXFLAGS += -isystem src/compat/fs_shim -D_LIBCPP_DISABLE_AVAILABILITY
 MAC_FRAMEWORKS := -framework CoreAudio -framework AudioToolbox \
                   -framework AVFAudio -framework Foundation \
                   -framework CoreMIDI -framework AudioUnit \
