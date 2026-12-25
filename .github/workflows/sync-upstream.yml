@@ -33,12 +33,18 @@ jobs:
             exit 0
           fi
 
-          # Пытаемся автоматически слить обновления, сохраняя наши переводы
-          if git merge upstream/main --no-edit -m "Auto-sync with tarboh/S-MU2000"; then
-            git push origin main
-            echo "Обновления успешно подтянуты и отправлены в main!"
-          else
-            git merge --abort
-            echo "::warning::Обнаружен конфликт слияния с оригиналом. Требуется ручное объединение (Sync fork)."
-            exit 1
+          # Сливаем обновления с приоритетом наших правок (-X ours) и без изменения .github/workflows
+          git merge --no-commit --no-ff -X ours upstream/main
+          git checkout HEAD -- .github/workflows
+          python3 tools/locale_tool.py gen
+          git add -A
+
+          if git diff --cached --quiet; then
+            git merge --abort 2>/dev/null || true
+            echo "После фильтрации рабочих процессов новых изменений нет."
+            exit 0
           fi
+
+          git commit -m "Auto-sync with tarboh/S-MU2000"
+          git push origin main
+          echo "Обновления успешно подтянуты и отправлены в main!"
