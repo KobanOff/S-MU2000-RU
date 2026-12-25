@@ -49,3 +49,54 @@ jobs:
           git commit -m "Auto-sync with tarboh/S-MU2000"
           git push origin main
           echo "Обновления успешно подтянуты и отправлены в main!"
+name: Автосинхронизация с оригиналом
+
+on:
+  schedule:
+    # Проверка обновлений у автора каждые 6 часов
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Подтянуть обновления из оригинального репозитория
+        run: |
+          UPSTREAM_URL="https://github.com"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch upstream main
+
+          # Проверяем, есть ли новые коммиты у автора
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse upstream/main)" ] || git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Новых обновлений у автора нет."
+            exit 0
+          fi
+
+          # Сливаем обновления; конфликты удаления в .github/workflows разрешаем в пользу нашей ветки
+          git merge --no-commit --no-ff -X ours upstream/main || true
+          git rm -rf --ignore-unmatch .github/workflows
+          git checkout HEAD -- .github/workflows
+          python3 tools/locale_tool.py gen
+          git add -A
+
+          if git diff --cached --quiet; then
+            git merge --abort 2>/dev/null || true
+            echo "После фильтрации рабочих процессов новых изменений нет."
+            exit 0
+          fi
+
+          git commit -m "Auto-sync with tarboh/S-MU2000"
+          git push origin main
+          echo "Обновления успешно подтянуты и отправлены в main!"
