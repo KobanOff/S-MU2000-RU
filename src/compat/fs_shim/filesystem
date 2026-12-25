@@ -3,7 +3,9 @@
 #if defined(__APPLE__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && (__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 101500)
 #include "ghc_filesystem.hpp"
 namespace std {
-namespace filesystem = ghc::filesystem;
+namespace filesystem {
+using namespace ::ghc::filesystem;
+}
 }
 #else
 #include_next <filesystem>
