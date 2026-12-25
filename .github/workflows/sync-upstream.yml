@@ -19,10 +19,13 @@ jobs:
 
       - name: Подтянуть обновления из оригинального репозитория
         run: |
-          UPSTREAM_URL="https://github.com"
+          HOST="github.com"
+          OWNER="tarboh"
+          REPO="S-MU2000"
+          UPSTREAM_URL="https://${HOST}/${OWNER}/${REPO}.git"
 
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git config user.email "github-actions[bot]@users.noreply.${HOST}"
 
           git remote add upstream "$UPSTREAM_URL"
           git fetch upstream main
@@ -46,6 +49,6 @@ jobs:
             exit 0
           fi
 
-          git commit -m "Auto-sync with tarboh/S-MU2000"
+          git commit -m "Auto-sync with ${OWNER}/${REPO}"
           git push origin main
           echo "Обновления успешно подтянуты и отправлены в main!"
