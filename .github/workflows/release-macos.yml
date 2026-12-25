@@ -67,6 +67,7 @@ jobs:
     
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 pinned
+      - run: curl -fsSL https://githubusercontent.com -o src/compat/fs_shim/ghc_filesystem.hpp
       - run: python3 tools/locale_tool.py gen
       - run: make -j$(sysctl -n hw.ncpu) UNIVERSAL=1 all
       - run: make UNIVERSAL=1 clap
