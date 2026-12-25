@@ -67,10 +67,12 @@ jobs:
     
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 pinned
-      - run: |
-          REPO="gulrak/filesystem"
-          git clone --depth 1 "https://github.com{REPO}.git" /tmp/ghc_fs
-          cp /tmp/ghc_fs/include/ghc/filesystem.hpp src/compat/fs_shim/ghc_filesystem.hpp
+      - uses: actions/checkout@v4
+        with:
+          repository: gulrak/filesystem
+          ref: v1.5.14
+          path: /tmp/ghc_fs
+      - run: cp /tmp/ghc_fs/include/ghc/filesystem.hpp src/compat/fs_shim/ghc_filesystem.hpp
       - run: python3 tools/locale_tool.py gen
       - run: make -j$(sysctl -n hw.ncpu) UNIVERSAL=1 all
       - run: make UNIVERSAL=1 clap
