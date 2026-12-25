@@ -19,10 +19,10 @@ jobs:
 
       - name: Подтянуть обновления из оригинального репозитория
         run: |
-          UPSTREAM_URL="https://github.com/tarboh/S-MU2000.git"
+          UPSTREAM_URL="https://github.com"
 
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
 
           git remote add upstream "$UPSTREAM_URL"
           git fetch upstream main
@@ -33,8 +33,9 @@ jobs:
             exit 0
           fi
 
-          # Сливаем обновления с приоритетом наших правок (-X ours) и без изменения .github/workflows
-          git merge --no-commit --no-ff -X ours upstream/main
+          # Сливаем обновления; конфликты удаления в .github/workflows разрешаем в пользу нашей ветки
+          git merge --no-commit --no-ff -X ours upstream/main || true
+          git rm -rf --ignore-unmatch .github/workflows
           git checkout HEAD -- .github/workflows
           python3 tools/locale_tool.py gen
           git add -A
