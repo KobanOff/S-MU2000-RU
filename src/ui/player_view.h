@@ -16,7 +16,6 @@
 #include "xg_ui.h"
 
 #include "imgui.h"
-#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -135,91 +134,86 @@ public:
 		}
 		ImGui::Separator();
 
-		// ---- 一覧。ダブルクリックで鳴らす。行を引いて並べ替える。× で消す
+		// ---- 一覧。ダブルクリックで鳴らす。列幅変更・自動調整・ソート対応。× で消す
 		const float foot = ImGui::GetFrameHeightWithSpacing() * 2.0f + (m_note.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
 		int remove = -1, play_now = -1, move_from = -1, move_to = -1;
-		const char *fmt_header = get_lang() == lang::ja ? u8"形式" : (get_lang() == lang::ru ? u8"Формат" : "Format");
-		const ImGuiTableFlags tbl_flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-		                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable |
-		                                  ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate |
-		                                  ImGuiTableFlags_NoSavedSettings;
-		if (ImGui::BeginTable("playlist", 5, tbl_flags, ImVec2(0, -foot))) {
-			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortAscending, fs * 2.2f, 0);
-			ImGui::TableSetupColumn(UI_TEXT(ply_col_song, "Song"), ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_PreferSortAscending, 0.0f, 1);
-			ImGui::TableSetupColumn(fmt_header, ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortAscending, fs * 4.2f, 2);
-			ImGui::TableSetupColumn(UI_TEXT(ply_col_len, "Length"), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortAscending, fs * 4.2f, 3);
-			ImGui::TableSetupColumn("##x", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize | ImGuiTableColumnFlags_NoSort, fs * 1.6f, 4);
+		const char *fmt_header = get_lang() == lang::ja ? "形式" : (get_lang() == lang::ru ? "Формат" : "Format");
+		const char *fit_label = get_lang() == lang::ja ? "列幅を自動調整" : (get_lang() == lang::ru ? "Автоширина колонок" : "Auto-fit columns");
 
-			if (ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs()) {
-				if (specs->SpecsDirty) {
-					if (specs->SpecsCount > 0) {
-						const ImGuiTableColumnSortSpecs &s = specs->Specs[0];
-						m_play.sort_by(int(s.ColumnUserID), s.SortDirection == ImGuiSortDirection_Ascending);
-					} else {
-						m_play.sort_by(0, true);
-					}
-					specs->SpecsDirty = false;
+		constexpr ImGuiTableFlags table_flags =
+			ImGuiTableFlags_RowBg |
+			ImGuiTableFlags_ScrollY |
+			ImGuiTableFlags_BordersInnerV |
+			ImGuiTableFlags_Resizable |
+			ImGuiTableFlags_Sortable |
+			ImGuiTableFlags_SortTristate;
+
+		if (ImGui::BeginTable("playlist", 5, table_flags, ImVec2(0, -foot))) {
+			ImGui::TableSetupScrollFreeze(0, 1);
+			ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort, fs * 2.2f);
+			ImGui::TableSetupColumn(UI_TEXT(ply_col_song, "Song"), ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn(fmt_header, ImGuiTableColumnFlags_WidthFixed, fs * 3.8f);
+			ImGui::TableSetupColumn(UI_TEXT(ply_col_len, "Length"), ImGuiTableColumnFlags_WidthFixed, fs * 4.2f);
+			ImGui::TableSetupColumn("##x", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize | ImGuiTableColumnFlags_NoSort, fs * 1.6f);
+
+			if (m_auto_fit_col >= 0 && m_auto_fit_col < 4) {
+				const float w = calc_column_auto_width(m_auto_fit_col, list, fmt_header, fs);
+				ImGui::TableSetColumnWidth(m_auto_fit_col, w);
+				m_auto_fit_col = -1;
+			}
+			if (m_auto_fit_all) {
+				for (int col = 0; col < 4; col++) {
+					const float w = calc_column_auto_width(col, list, fmt_header, fs);
+					ImGui::TableSetColumnWidth(col, w);
 				}
+				m_auto_fit_all = false;
 			}
 
 			ImGui::TableHeadersRow();
 
-			// Вычисляем максимальную ширину содержимого для автоподбора по двойному клику на границу колонок
-			auto calc_auto_width = [&](int col) -> float {
-				const float pad = ImGui::GetStyle().CellPadding.x * 2.0f + 4.0f;
-				float w = pad;
-				if (col == 0) {
-					w = std::max(w, ImGui::CalcTextSize("#").x + pad + fs);
-					char buf[16];
-					std::snprintf(buf, sizeof(buf), "%d", std::max(1, int(list.size())));
-					w = std::max(w, ImGui::CalcTextSize(buf).x + pad);
-				} else if (col == 1) {
-					w = std::max(w, ImGui::CalcTextSize(UI_TEXT(ply_col_song, "Song")).x + pad + fs);
-					for (const auto &e : list) {
-						const char *txt = e.title.empty() ? e.name.c_str() : e.title.c_str();
-						w = std::max(w, ImGui::CalcTextSize(txt).x + pad);
-					}
-				} else if (col == 2) {
-					w = std::max(w, ImGui::CalcTextSize(fmt_header).x + pad + fs);
-					for (const auto &e : list)
-						w = std::max(w, ImGui::CalcTextSize(e.format.c_str()).x + pad);
-				} else if (col == 3) {
-					w = std::max(w, ImGui::CalcTextSize(UI_TEXT(ply_col_len, "Length")).x + pad + fs);
-					for (const auto &e : list) {
-						char buf[24];
-						std::snprintf(buf, sizeof(buf), "%d:%02d", int(e.length) / 60, int(e.length) % 60);
-						w = std::max(w, ImGui::CalcTextSize(buf).x + pad);
-					}
-				}
-				return w;
-			};
-
-			if (ImGuiTable *table = ImGui::GetCurrentTable()) {
-				const float mx = ImGui::GetIO().MousePos.x;
-				const float my = ImGui::GetIO().MousePos.y;
-				const bool in_header = (my >= table->RowPosY1 && my <= table->RowPosY2);
-				for (int c = 0; c < 4; c++) {
-					const float border_x = table->Columns[c].MaxX;
-					if (in_header && std::abs(mx - border_x) <= 5.0f && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-						ImGui::TableSetColumnWidth(c, calc_auto_width(c));
+			// Двойной клик по границе колонки (разделителю в шапке таблицы)
+			if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+				const ImVec2 mouse = ImGui::GetMousePos();
+				const float hdr_min_y = ImGui::GetItemRectMin().y;
+				const float hdr_max_y = ImGui::GetItemRectMax().y;
+				if (mouse.y >= hdr_min_y && mouse.y <= hdr_max_y) {
+					const float tbl_x = ImGui::GetWindowPos().x;
+					float edge_x = tbl_x;
+					for (int col = 0; col < 4; col++) {
+						edge_x += ImGui::GetColumnWidth(col);
+						if (std::abs(mouse.x - edge_x) <= 6.0f) {
+							m_auto_fit_col = col;
+							break;
+						}
 					}
 				}
 			}
 
-			if (ImGui::BeginPopupContextItem("playlist_header_ctx")) {
-				const char *fit_label = get_lang() == lang::ja ? u8"列幅を自動調整" : (get_lang() == lang::ru ? u8"Автоширина колонок" : "Auto-fit columns");
-				if (ImGui::MenuItem(fit_label)) {
-					for (int c = 0; c < 4; c++)
-						ImGui::TableSetColumnWidth(c, calc_auto_width(c));
-				}
+			if (ImGui::BeginPopupContextItem("playlist_hdr_ctx")) {
+				if (ImGui::MenuItem(fit_label))
+					m_auto_fit_all = true;
 				ImGui::EndPopup();
+			}
+
+			if (ImGuiTableSortSpecs *sort_specs = ImGui::TableGetSortSpecs()) {
+				if (sort_specs->SpecsDirty) {
+					if (sort_specs->SpecsCount > 0) {
+						const ImGuiTableColumnSortSpecs &s = sort_specs->Specs[0];
+						const bool asc = (s.SortDirection == ImGuiSortDirection_Ascending);
+						m_play.sort_by(int(s.ColumnIndex), asc);
+					} else {
+						m_play.sort_by(0, true);
+					}
+					sort_specs->SpecsDirty = false;
+				}
 			}
 
 			for (int i = 0; i < int(list.size()); i++) {
 				const player::entry &e = list[size_t(i)];
 				ImGui::PushID(i);
 				ImGui::TableNextRow();
+
+				// 0: #
 				ImGui::TableNextColumn();
 				char num[16];
 				std::snprintf(num, sizeof(num), "%d", i + 1);
@@ -240,17 +234,26 @@ public:
 					}
 					ImGui::EndDragDropTarget();
 				}
+
+				// 1: Композиция
 				ImGui::TableNextColumn();
+				const char *song_txt = e.title.empty() ? e.name.c_str() : e.title.c_str();
 				if (is_cur && active)
-					ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", e.title.empty() ? e.name.c_str() : e.title.c_str());
+					ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", song_txt);
 				else
-					ImGui::TextUnformatted(e.title.empty() ? e.name.c_str() : e.title.c_str());
+					ImGui::TextUnformatted(song_txt);
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("%s", e.path.c_str());
+
+				// 2: Формат
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(e.format.c_str());
+				ImGui::TextUnformatted(e.format.empty() ? "SMF" : e.format.c_str());
+
+				// 3: Длительность
 				ImGui::TableNextColumn();
 				ImGui::Text("%d:%02d", int(e.length) / 60, int(e.length) % 60);
+
+				// 4: Удалить
 				ImGui::TableNextColumn();
 				if (ImGui::SmallButton("x"))
 					remove = i;
@@ -291,6 +294,40 @@ public:
 	}
 
 private:
+	static float calc_column_auto_width(int col, const std::vector<player::entry> &list, const char *fmt_header, float fs)
+	{
+		const float pad = ImGui::GetStyle().CellPadding.x * 2.0f + fs * 1.4f;
+		float max_w = fs * 2.0f;
+		if (col == 0) {
+			max_w = ImGui::CalcTextSize("#").x;
+			for (int i = 0; i < int(list.size()); i++) {
+				char num[16];
+				std::snprintf(num, sizeof(num), "%d", i + 1);
+				max_w = std::max(max_w, ImGui::CalcTextSize(num).x);
+			}
+		} else if (col == 1) {
+			max_w = ImGui::CalcTextSize(UI_TEXT(ply_col_song, "Song")).x;
+			for (const auto &e : list) {
+				const char *s = e.title.empty() ? e.name.c_str() : e.title.c_str();
+				max_w = std::max(max_w, ImGui::CalcTextSize(s).x);
+			}
+		} else if (col == 2) {
+			max_w = ImGui::CalcTextSize(fmt_header).x;
+			for (const auto &e : list) {
+				const char *s = e.format.empty() ? "SMF" : e.format.c_str();
+				max_w = std::max(max_w, ImGui::CalcTextSize(s).x);
+			}
+		} else if (col == 3) {
+			max_w = ImGui::CalcTextSize(UI_TEXT(ply_col_len, "Length")).x;
+			for (const auto &e : list) {
+				char len_buf[24];
+				std::snprintf(len_buf, sizeof(len_buf), "%d:%02d", int(e.length) / 60, int(e.length) % 60);
+				max_w = std::max(max_w, ImGui::CalcTextSize(len_buf).x);
+			}
+		}
+		return max_w + pad;
+	}
+
 	// 足す。何も鳴らしていなければ、足した最初の曲から鳴らす
 	void add_all(const std::vector<std::string> &given, bridge &br)
 	{
@@ -327,6 +364,8 @@ private:
 	bool m_dragging = false;
 	char m_path[1024] = {};
 	std::string m_note;       // 足せなかった理由
+	int m_auto_fit_col = -1;
+	bool m_auto_fit_all = false;
 };
 
 } // namespace ui
