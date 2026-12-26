@@ -69,8 +69,70 @@ namespace {
 u32 be32(const u8 *p) { return (u32(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
 u16 be16(const u8 *p) { return u16((p[0] << 8) | p[1]); }
 
-// 曲名を UTF-8 に。UTF-8 として読めればそのまま。読めなければ Windows は Shift_JIS（日本の曲に多い）から直し、
-// ほかは空にする（画面は UTF-8 しか出せない。空ならファイル名を出す）
+void append_utf8(std::string &out, u32 cp)
+{
+	if (cp < 0x80) {
+		out.push_back(char(cp));
+	} else if (cp < 0x800) {
+		out.push_back(char(0xc0 | (cp >> 6)));
+		out.push_back(char(0x80 | (cp & 0x3f)));
+	} else if (cp < 0x10000) {
+		out.push_back(char(0xe0 | (cp >> 12)));
+		out.push_back(char(0x80 | ((cp >> 6) & 0x3f)));
+		out.push_back(char(0x80 | (cp & 0x3f)));
+	} else {
+		out.push_back(char(0xf0 | (cp >> 18)));
+		out.push_back(char(0x80 | ((cp >> 12) & 0x3f)));
+		out.push_back(char(0x80 | ((cp >> 6) & 0x3f)));
+		out.push_back(char(0x80 | (cp & 0x3f)));
+	}
+}
+
+std::string cp1251_to_utf8(const std::string &raw)
+{
+	static const u16 table[128] = {
+		0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
+		0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+		0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+		0x0020, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+		0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7,
+		0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+		0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7,
+		0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+		0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
+		0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+		0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
+		0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+		0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
+		0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+		0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
+		0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F
+	};
+	std::string out;
+	out.reserve(raw.size() * 2);
+	for (unsigned char ch : raw) {
+		if (ch < 0x80) {
+			if (ch >= 0x20)
+				out.push_back(char(ch));
+		} else {
+			append_utf8(out, table[ch - 0x80]);
+		}
+	}
+	return out;
+}
+
+bool looks_like_cp1251(const std::string &raw)
+{
+	int cyr = 0;
+	for (unsigned char c : raw) {
+		if (c >= 0xc0 || c == 0xa8 || c == 0xb8)
+			cyr++;
+	}
+	return cyr >= 2;
+}
+
+// 曲名を UTF-8 に。UTF-8 として読めればそのまま。読めなければ Windows-1251（ロシア語）または
+// Shift_JIS（日本の曲に多い）から直し、ほかは空にする（画面は UTF-8 しか出せない。空ならファイル名を出す）
 std::string title_text(const std::string &raw)
 {
 	bool utf8 = true;
@@ -88,6 +150,8 @@ std::string title_text(const std::string &raw)
 	}
 	if (utf8)
 		return raw;
+	if (looks_like_cp1251(raw))
+		return cp1251_to_utf8(raw);
 #ifdef _WIN32
 	const int wn = MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, raw.data(), int(raw.size()), nullptr, 0);
 	if (wn > 0) {
@@ -101,44 +165,56 @@ std::string title_text(const std::string &raw)
 		}
 	}
 #endif
-	return std::string();
+	return cp1251_to_utf8(raw);
 }
 
-// Prevent GS/SC-88 Bank Select variations and accidental Part Mode resets from
-// silencing channels (e.g. "3 Silence" on M 8 L 64) on Yamaha XG (MU2000).
-void normalize_ch10_drums(std::vector<event> &events)
+// Keep channel 10 (index 9) on standard XG drums (MSB 127, LSB 0) when a MIDI file
+// sends non-drum Bank Select or Part Mode = Normal without explicitly requesting
+// a melodic XG voice, and normalize unsupported GS bank MSB (1..63) on melodic channels
+// so instruments do not drop out into XG Silence banks mid-song.
+void normalize_xg_gs_banks(std::vector<event> &events)
 {
-	bool explicit_normal[256] = {};
+	bool explicit_normal_ch10[256] = {};
+	bool has_xg_sysex[256] = {};
 	for (const event &e : events) {
 		const auto &b = e.bytes;
-		// XG Parameter Change: F0 43 1n 4C 08 09 07 00 F7 (Part 10 Mode = Normal)
-		if (b.size() >= 8 && b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
-		    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
-			explicit_normal[e.port] = true;
+		if (b.size() >= 6 && b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 && b[3] == 0x4c) {
+			// Ignore XG System On (00 00 7E) and All Parameter Reset (00 00 7F) when detecting GS files
+			const bool is_reset = (b.size() >= 8 && b[4] == 0x00 && b[5] == 0x00 && (b[6] == 0x7e || b[6] == 0x7f));
+			if (!is_reset)
+				has_xg_sysex[e.port] = true;
+			// XG Parameter Change: F0 43 1n 4C 08 09 07 mm F7 (Part 10 Mode)
+			if (b.size() >= 8 && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07) {
+				if (b[7] == 0x00 && e.time == 0.0)
+					explicit_normal_ch10[e.port] = true;
+			}
 		}
 	}
 	for (event &e : events) {
 		auto &b = e.bytes;
-		if (!explicit_normal[e.port]) {
-			// Keep Part 10 in Drum mode even if a mid-song SysEx attempts to set Part Mode = Normal
-			if (b.size() >= 8 && b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
-			    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
-				b[7] = 0x01; // Drum1
-			}
-			// Keep channel 10 Bank Select on XG Drums (MSB 127, LSB 0) so it never hits Silence
-			if (b.size() >= 3 && b[0] == 0xb9) {
-				if (b[1] == 0x00 && b[2] != 0x7f && b[2] != 0x7e)
-					b[2] = 0x7f;
-				else if (b[1] == 0x20)
-					b[2] = 0x00;
-			}
+		if (b.empty())
+			continue;
+		// Keep Part 10 in Drum1 mode if a mid-song SysEx tries to switch it to Normal
+		if (!explicit_normal_ch10[e.port] && b.size() >= 8 &&
+		    b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
+		    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
+			b[7] = 0x01; // Drum1
+			continue;
 		}
-		// On non-drum channels, map non-XG GS/SC-88 variation banks (MSB 1..63) to XG standard bank (MSB 0)
-		// so instruments do not hit empty XG banks ("Silence").
-		if (b.size() >= 3 && (b[0] & 0xf0) == 0xb0 && (b[0] & 0x0f) != 9 && b[1] == 0x00) {
-			const u8 msb = b[2];
-			if (msb > 0 && msb < 64) {
-				b[2] = 0x00;
+		if ((b[0] & 0xf0) == 0xb0 && b.size() >= 3) {
+			const int ch = b[0] & 0x0f;
+			const u8 cc = b[1];
+			if (ch == 9 && !explicit_normal_ch10[e.port]) {
+				if (cc == 0x00 && b[2] != 0x7f && b[2] != 0x7e) {
+					b[2] = 0x7f; // Standard XG Drum MSB
+				} else if (cc == 0x20 && b[2] != 0x00) {
+					b[2] = 0x00; // Standard Drum LSB
+				}
+			} else if (ch != 9 && !has_xg_sysex[e.port]) {
+				// Normalize GS variation Bank Select MSB (1..63) to standard bank 0
+				if (cc == 0x00 && b[2] >= 1 && b[2] <= 63) {
+					b[2] = 0x00;
+				}
 			}
 		}
 	}
@@ -371,7 +447,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 		}
 		out.push_back({ sec, e.bytes, e.port });
 	}
-	normalize_ch10_drums(out);
+	normalize_xg_gs_banks(out);
 	return true;
 }
 
