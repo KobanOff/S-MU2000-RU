@@ -95,11 +95,10 @@ jobs:
         run: |
           git tag -f continuous "${{ github.sha }}"
           git push -f origin refs/tags/continuous
-          '
       - run: |
           SHA="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          MANUAL_URL="${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md"
+          MANUAL_URL="${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.ru.md"
           echo "дерево артефактов:"; find artifacts -maxdepth 3 | sort
           for d in artifacts/dist-windows artifacts/dist-macos artifacts/dist-linux; do
             [ -d "$d" ] || continue
@@ -119,7 +118,7 @@ jobs:
             выдаст предупреждение или запретит открытие:
               xattr -dr com.apple.quarantine <файл-или-пакет>
             затем нажмите правой кнопкой мыши -> Открыть. VST3 -> ~/Library/Audio/Plug-Ins/VST3,
-            AU -> ~/Library/Audio/Plug-Ins/Components.          
+            AU -> ~/Library/Audio/Plug-Ins/Components.
           EOF
           done
           [ -d artifacts/dist-macos ] && (cd artifacts/dist-macos && zip -r -y ../../S-MU2000-RU-macos-universal.zip .)
@@ -138,7 +137,7 @@ jobs:
             описан в `README-release.txt` внутри каждого архива).
 
             **ROM-файлы в архив не входят.** Вам понадобятся дампы с собственного MU2000; инструкция:
-            [manual.en.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.en.md#2-preparing-the-roms) (или `README-release.txt`).
+            [manual.ru.md — Preparing the ROMs](${{ github.server_url }}/${{ github.repository }}/blob/main/doc/manual.ru.md#2-preparing-the-roms) (или `README-release.txt`).
           fail_on_unmatched_files: false
           files: |
             S-MU2000-RU-macos-universal.zip
