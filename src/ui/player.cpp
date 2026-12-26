@@ -510,6 +510,7 @@ void player::run(bridge &br)
 					continue;
 				const double target = std::min(to_sec, events.back().time);
 				const bool fold = m_fold.load(std::memory_order_relaxed), usb = m_usb.load(std::memory_order_relaxed);
+				begin_song();
 				size_t bytes = 0;
 				for (const smf::event &e : smf::chase(events, target)) {
 					send(smf::mu_port(e.port, fold, usb, br.board_port()), e.bytes.data(), e.bytes.size());

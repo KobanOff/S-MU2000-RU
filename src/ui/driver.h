@@ -182,7 +182,7 @@ public:
 		serve_defaults(mu, br);
 		br.set_board_port(mu.virtual_board_multi() != 0);
 		u8 b;
-		while (br.take_midi(b)) {
+		while (br.take_midi(b, &mu)) {
 			watch(b, mu.midi_in(b));
 			echo(b);
 		}
@@ -359,6 +359,7 @@ public:
 	             bool ready, const char *message)
 	{
 		br.advance_clock(frames, rate);
+		mu.set_system_fx_mutes(br.system_fx_mutes());
 		mu.set_part_mute(br.part_mute());           // ミュート・ソロは次のブロックから効く
 		m_since += frames;
 		if (m_since < rate / 40)
