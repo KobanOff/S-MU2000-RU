@@ -1,60 +1,55 @@
-# s-mu2000-web
+# 🌐 s-mu2000-web
 
-WebAssembly offline render and live playback for S-MU2000 (audio only, no GUI).
+**WebAssembly-версия синтезатора Yamaha MU2000 для запуска прямо в браузере (рендеринг WAV и игра в реальном времени, только звук без GUI)**
 
-Design and verification notes: [doc/web-assembly.md](../doc/web-assembly.md).
+[![Главная страница репозитория](https://img.shields.io/badge/Repository-S--MU2000--RU-blue?style=flat-square)](https://github.com/KobanOff/S-MU2000-RU)
+[![Web Demo](https://img.shields.io/badge/Web_Demo-Открыть_в_браузере-2ea44f?style=flat-square)](https://kobanoff.github.io/S-MU2000-RU/)
+[![Архитектура WASM](https://img.shields.io/badge/Docs-web--assembly.md-lightgrey?style=flat-square)](../doc/web-assembly.md)
 
-## Prerequisites
+---
 
-- Node.js (see `../stb-vorbis` for the tested range) + npm.
-- Emscripten (`emcc`/`em++`). Discovery order: `EMCC`/`EMSDK` env, sibling
-  `../emsdk`, `~/emsdk`, `/usr/lib/emscripten`, then `PATH`.
-- ROMs in `../roms/` (gitignored, never committed): `mu2000_flash.bin`,
-  `dump/xv364a0.ic49`, `dump/xv365a0.ic50`, `dump/xw848a0.ic53`,
-  `dump/xw849a0.ic54`, `standin/sin-table.bin` (optional).
-  Extract them from your own MU2000 — see
-  [Preparing the ROMs](https://github.com/tarboh/S-MU2000/blob/main/doc/manual.en.md#2-preparing-the-roms).
+Подробные заметки по архитектуре и верификации сборки: **[doc/web-assembly.md](../doc/web-assembly.md)**.
 
-## Commands (run in this directory)
+## 📋 Системные требования для сборки
+
+* **Node.js** + **npm** (совместимые версии см. в `../stb-vorbis`).
+* **Emscripten** (`emcc` / `em++`). Порядок автоматического поиска: переменные окружения `EMCC` / `EMSDK`, соседняя папка `../emsdk`, `~/emsdk`, `/usr/lib/emscripten`, затем системный `PATH`.
+* **Файлы ROM** в папке `../roms/` (игнорируются Git и никогда не попадают в репозиторий): `mu2000_flash.bin`, `dump/xv364a0.ic49`, `dump/xv365a0.ic50`, `dump/xw848a0.ic53`, `dump/xw849a0.ic54`, `standin/sin-table.bin` (опционально).
+  Извлеките их из вашего собственного синтезатора MU2000 — инструкция в **[Подготовка файлов ROM](../doc/manual.en.md#2-preparing-the-roms)**.
+
+---
+
+## 🛠 Команды сборки и запуска (выполняются в папке `web/`)
 
 ```sh
-npm install
-npm run build # wasm modules, page bundles, then eslint + tsc
-npm run build:wasm # only the Node wasm module (out/smu_render.mjs)
-npm run build:standalone # only the browser wasm + base64 (out/smu-standalone.*)
-npm run build:page # only the page bundles (dist/)
-npm run render -- --roms ../roms ../ONTILMOR.mid out.wav 5
-npm run serve # serve dist/ over HTTP for the pages
-npm run lint
-npm run format
+npm install                  # Установить зависимости Node.js
+npm run build                # Собрать WASM-модули, веб-страницы, затем проверить eslint + tsc
+npm run build:wasm           # Собрать только WASM-модуль для Node.js (out/smu_render.mjs)
+npm run build:standalone     # Собрать только браузерный WASM + base64 (out/smu-standalone.*)
+npm run build:page           # Собрать только бандлы веб-страниц (dist/)
+npm run render -- --roms ../roms ../ONTILMOR.mid out.wav 5  # Консольный рендер MIDI в WAV
+npm run serve                # Запустить локальный HTTP-сервер для проверки dist/
+npm run lint                 # Проверка стиля кода (ESLint)
+npm run format               # Автоформатирование кода (Prettier)
 ```
 
-## Pages
+---
 
-`public/` holds the page sources (`index.html` landing, `render.html`,
-`live.html`, `play.html`, `style.css`); `npm run build:page` emits the
-deployable `dist/` (minified bundles + sourcemaps, worklet processor).
-The wasm binary is embedded as base64, so `dist/` needs no separate fetch.
+## 📄 Страницы веб-приложения
 
-- Render: pick your ROM folder and a MIDI file, Render with a progress bar,
-  then play or download the WAV.
-- Live: pick your ROM folder, Boot synth, Enable MIDI, play from up to 4
-  WebMIDI inputs (ports A–D) with activity dots and a Panic button.
-- Play: pick your ROM folder, Boot synth, pick a MIDI file, play it
-  through the live synth with a playback progress bar. Picking another
-  file replaces the song immediately; Play replays, Stop stops.
+В папке `public/` хранятся исходники страниц (`index.html` — главная, `render.html`, `live.html`, `play.html`, `style.css`). Команда `npm run build:page` собирает готовую к публикации папку `dist/` (минифицированные скрипты, sourcemaps и AudioWorklet-процессор). Бинарный WASM-модуль вшит прямо внутрь в формате `base64`, поэтому отдельные сетевые запросы при загрузке не требуются.
 
-Needs HTTP (`npm run serve`); `file://` cannot load the worklet. ROMs are
-picked once and stored locally in your browser (IndexedDB) — the Forget
-button clears them. Nothing is ever uploaded anywhere.
+* **Render (`render.html`):** выберите папку с ROM и MIDI-файл, запустите рендеринг с индикатором прогресса, затем прослушайте или скачайте готовый WAV-файл.
+* **Live (`live.html`):** выберите папку с ROM, нажмите *Boot synth* и *Enable MIDI* — играйте вживую с 4 независимых входов WebMIDI (порты **A–D**) с индикаторами активности и кнопкой экстренного сброса *Panic*.
+* **Play (`play.html`):** выберите папку с ROM, запустите синтезатор и откройте MIDI-файл для воспроизведения в реальном времени с полосой прогресса (выбор нового файла мгновенно переключает композицию).
 
-## Debugging live playback
+> ⚠️ **Важно:** для работы `AudioWorklet` требуется запуск через HTTP (`npm run serve` или GitHub Pages) — при открытии локально через `file://` браузер заблокирует воркер. Файлы ROM выбираются один раз и сохраняются локально в хранилище вашего браузера (`IndexedDB`), кнопка *Forget* очищает их. Никакие файлы никуда не загружаются.
 
-The synth runs in the worklet, synchronously: this needs a fast CPU
-(desktop Chromium measures about realtime), but MIDI then applies
-within one quantum — no grouping, no lookahead lag. Both bundles log
-a build tag first (`src/browser/build-tag.ts`). After pressing Boot
-synth the console must show, in order:
+---
+
+## 🔍 Отладка воспроизведения в реальном времени (Live)
+
+Синтезатор работает внутри `AudioWorklet` синхронно: это требует быстрого процессора (десктопный Chromium работает примерно в реальном времени), но MIDI-сообщения применяются мгновенно в пределах одного аудиоблока (*quantum*) — без группировки и задержки упреждения. Оба бандла при старте выводят тег сборки (`src/browser/build-tag.ts`). После нажатия **Boot synth** в консоли браузера должны появиться сообщения строго в следующем порядке:
 
 ```text
 [live] live-7 creating AudioContext
@@ -62,77 +57,58 @@ synth the console must show, in order:
 [worklet] wasm module loaded
 [worklet] init with 6 roms
 [worklet] reset done, booting across quanta
-[live] worklet message: boot        <- heartbeat, then Booting… N s
+[live] worklet message: boot        <- сигнал пульса, далее Booting… N s
 …
 [live] worklet message: live
 ```
 
-The live quantum path is deliberately log-free: at ~345 quanta/s even
-cheap logging and extra buffer passes cost audible glitches. The
-remaining worklet logs all fire at most once per session; failures
-still surface as `Synth error:` status on the page. The Test tone
-button bypasses the synth entirely: audible tone plus silent synth
-points at the worklet path; silent tone points downstream (tab mute,
-device, policy — browsers mute per origin, so check Unmute site and
-Sound permissions for this port).
+Основной цикл обработки звука намеренно не пишет логи: при ~345 блоках в секунду даже простое логирование вызывает слышимые щелчки. Остальные сообщения срабатывают не чаще одного раза за сессию; критические ошибки выводятся на экран со статусом `Synth error:`. Кнопка **Test tone** проверяет звуковой тракт в обход синтезатора: если тестовый тон звучит, а синтезатор молчит — проблема в `AudioWorklet`; если молчит и тестовый тон — проверьте громкость вкладки, устройство вывода или разрешения браузера на воспроизведение звука.
 
-What the cutoff tells you:
+### Диагностика по обрыву логов
 
-- No `[worklet] processor …` line: stale `dist/` (rebuild + hard reload),
-  or the worklet module failed to load — check for load errors above it.
-- `init` without progress: page-to-worklet delivery or ROM problem;
-  the `init failed:` line names it.
-- Heartbeat `boot` missing but reset done: worklet-to-page delivery is
-  broken (port wiring), even though the worklet is alive.
-- Progress stalls mid-boot: the synth is still grinding (slow machine);
-  only an `error` post means real failure.
-- Audible dropouts on a slow machine: every quantum misses its ~3 ms
-  budget and Chromium discards the audio (Firefox plays late buffers).
-  A worker render-ahead design was tried for this and reverted: it
-  survives dropouts but delays MIDI by its ~1 s lookahead and groups
-  events. Fast CPU is the requirement for this design.
+* **Нет строки `[worklet] processor …`:** устаревший кэш `dist/` (пересоберите и сделайте жёсткую перезагрузку `Ctrl+Shift+R`) либо ошибка загрузки модуля воркера.
+* **`init` без дальнейшего прогресса:** проблема передачи данных в воркер или повреждённые файлы ROM (подробности будут в строке `init failed:`).
+* **Нет сигнала `boot`, хотя `reset done` прошёл:** нарушена обратная связь от воркера к странице, хотя сам синтезатор запущен.
+* **Прогресс завис на середине загрузки:** синтезатор продолжает инициализацию (медленный процессор); реальным сбоем считается только сообщение `error`.
+* **Щелчки и выпадания звука на слабом ПК:** каждый аудиоблок не укладывается в лимит **~3 мс**, и Chromium отбрасывает буфер (Firefox воспроизводит буферы с опозданием). Попытка сделать фоновый рендер с упреждением была отменена, так как вносила задержку MIDI около 1 секунды. Для живой игры без буферизации требуется быстрый CPU.
 
-CLI equivalent (same worklet bundle, stubbed AudioWorklet globals with
-the real `process(inputs, outputs)` arity, real ROMs, no browser):
+### Консольные тесты (CLI Harness)
+
+Эквивалент браузерного окружения (тот же бандл воркера с эмуляцией `AudioWorklet` и реальными ROM без запуска браузера):
 
 ```sh
 npm run harness
 ```
 
-It boots across 128-frame quanta exactly like the page, then plays a
-note and checks the output is non-silent. `HARNESS OK` with a silent
-browser points at the browser/audio path, not the emulation.
+Загружает синтезатор блоками по 128 сэмплов так же, как веб-страница, затем проигрывает тестовую ноту и проверяет наличие сигнала. Если `HARNESS OK`, а в браузере тишина — причина в настройках звука браузера, а не в эмуляции.
 
-Song harness (same bundle, whole MIDI file fed as timed live MIDI —
-dense polyphony, CCs, XG SysEx, multi-port routing):
+Нагрузочный тест на целой MIDI-композиции (плотная полифония, контроллеры CC, XG SysEx, маршрутизация по 4 портам):
 
 ```sh
-npm run harness:song -- /path/to/song.mid [--seconds 30] [--fast 0|1] [--roms ../roms]
+npm run harness:song -- /путь/к/файлу.mid [--seconds 30] [--fast 0|1] [--roms ../roms]
 ```
 
-Reports realtime factor, avg/max quantum ms, and overruns over the
-`~2.9 ms` quantum budget. Defaults are exact emulation with a 30 s
-cap; pass `--fast 1` for the fast synth (the live page default).
-The SMF parser covers tempo, `FF 21` port prefix, and the Yamaha
-port meta; files stay outside the repo.
+Выводит коэффициент реального времени, среднее/максимальное время обработки блока в миллисекундах и количество превышений бюджета **~2.9 мс**. По умолчанию используется точная эмуляция с ограничением 30 секунд; флаг `--fast 1` включает облегчённый режим (используется по умолчанию на странице *Live*).
 
-## Layout
+---
 
-- `scripts/build.ts` — Node wasm module (`out/smu_render.mjs`).
-- `scripts/build-standalone.ts` — browser wasm + base64 (`out/smu-standalone.*`).
-- `scripts/build-page.ts` — page bundles (`dist/`).
-- `scripts/emu.ts` — shared source list, emcc discovery, compilation.
-- `scripts/worklet-harness.mjs` — CLI worklet test (`npm run harness`).
-- `scripts/worklet-song-harness.mjs` — whole-song worklet stress (`npm run harness:song`).
-- `src/render.ts` — Node CLI: MIDI file to WAV file.
-- `src/smu-types.ts` — module interface shared by both loaders.
-- `src/browser/smu-standalone.ts` — base64 wasm loader (pages + worklet).
-- `src/browser/processor.ts` — synth worklet (`dist/smu-processor.js`).
-- `src/browser/protocol.ts` — page/worklet message types.
-- `src/browser/smf.ts` — SMF parser for the play page (mirrors `src/smf.cpp`).
-- `src/browser/play-app.ts` — MIDI playback page (`dist/play.js`).
-- `src/browser/roms.ts` + `idb.ts` — ROM picker card + local persistence.
-- `src/wasm/` is intentionally **not** here: the C++ glue
-  (`../src/wasm/wasm_render.cpp`) lives with the other C++ frontends —
-  see `doc/web-assembly.md`.
-- `out/` — build outputs (ignored).
+## 📁 Структура папки `web/`
+
+| Путь | Назначение |
+|------|------------|
+| `scripts/build.ts` | Сборка WASM-модуля для Node.js (`out/smu_render.mjs`) |
+| `scripts/build-standalone.ts` | Сборка браузерного WASM + base64 (`out/smu-standalone.*`) |
+| `scripts/build-page.ts` | Сборка финальных страниц в папку `dist/` |
+| `scripts/emu.ts` | Общий список исходников C++, поиск `emcc` и компиляция |
+| `scripts/worklet-harness.mjs` | Консольный тест воркера (`npm run harness`) |
+| `scripts/worklet-song-harness.mjs` | Нагрузочный тест воркера на полной MIDI-композиции (`npm run harness:song`) |
+| `src/render.ts` | Консольная утилита Node.js для рендеринга MIDI в WAV |
+| `src/smu-types.ts` | Общий интерфейс TypeScript для загрузчиков WASM |
+| `src/browser/smu-standalone.ts` | Загрузчик base64-модуля WASM для страниц и воркера |
+| `src/browser/processor.ts` | Аудиоворкер синтезатора (`dist/smu-processor.js`) |
+| `src/browser/protocol.ts` | Типы сообщений между страницей и `AudioWorklet` |
+| `src/browser/smf.ts` | Парсер стандартных MIDI-файлов (SMF) для страницы *Play* |
+| `src/browser/play-app.ts` | Логика страницы воспроизведения MIDI (`dist/play.js`) |
+| `src/browser/roms.ts` + `idb.ts` | Карточка выбора файлов ROM и локальное сохранение в `IndexedDB` |
+| `src/wasm/` | C++-прослойка (`../src/wasm/wasm_render.cpp`) находится в основном каталоге `src/wasm/` |
+| `out/` | Промежуточные артефакты сборки (игнорируются Git) |
