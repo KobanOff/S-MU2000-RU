@@ -476,7 +476,7 @@ void player::run(bridge &br)
 		m_pos.store(0.0, std::memory_order_relaxed);
 		m_seek.store(-1.0);
 		const bool needs_reset = ok && !has_initial_reset(events);
-		auto reset_if_needed = [&] {
+		auto begin_song = [&] {
 			if (needs_reset && player_reset()) {
 				static constexpr u8 xg_on[] = { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 };
 				m_state.store(int(state::chasing), std::memory_order_relaxed);
@@ -484,7 +484,7 @@ void player::run(bridge &br)
 				wait(0.300);   // Даём движку время перестроить эффекты.
 			}
 		};
-		reset_if_needed();
+		begin_song();
 		m_state.store(int(state::playing), std::memory_order_relaxed);
 
 		// ---- Воспроизведение
@@ -505,12 +505,11 @@ void player::run(bridge &br)
 			if (to_sec >= 0.0) {
 				m_state.store(int(state::chasing), std::memory_order_relaxed);
 				all_off(br);
-				reset_if_needed();
+				begin_song();
 				if (quit() || m_jump.load() >= 0 || m_step.load() != 0)
 					continue;
 				const double target = std::min(to_sec, events.back().time);
 				const bool fold = m_fold.load(std::memory_order_relaxed), usb = m_usb.load(std::memory_order_relaxed);
-				begin_song();
 				size_t bytes = 0;
 				for (const smf::event &e : smf::chase(events, target)) {
 					send(smf::mu_port(e.port, fold, usb, br.board_port()), e.bytes.data(), e.bytes.size());
