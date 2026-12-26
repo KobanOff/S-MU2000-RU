@@ -104,8 +104,8 @@ std::string title_text(const std::string &raw)
 	return std::string();
 }
 
-// Keep channel 10 (index 9) on standard XG drums (MSB 127) when a MIDI file
-// sends Bank Select MSB=0 on ch 10 without explicitly setting XG Part Mode = Normal.
+// Prevent GS/SC-88 Bank Select variations and accidental Part Mode resets from
+// silencing channels (e.g. "3 Silence" on M 8 L 64) on Yamaha XG (MU2000).
 void normalize_ch10_drums(std::vector<event> &events)
 {
 	bool explicit_normal[256] = {};
@@ -118,10 +118,28 @@ void normalize_ch10_drums(std::vector<event> &events)
 		}
 	}
 	for (event &e : events) {
-		if (explicit_normal[e.port])
-			continue;
-		if (e.bytes.size() >= 3 && e.bytes[0] == 0xb9 && e.bytes[1] == 0x00 && e.bytes[2] == 0x00) {
-			e.bytes[2] = 0x7f;
+		auto &b = e.bytes;
+		if (!explicit_normal[e.port]) {
+			// Keep Part 10 in Drum mode even if a mid-song SysEx attempts to set Part Mode = Normal
+			if (b.size() >= 8 && b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
+			    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
+				b[7] = 0x01; // Drum1
+			}
+			// Keep channel 10 Bank Select on XG Drums (MSB 127, LSB 0) so it never hits Silence
+			if (b.size() >= 3 && b[0] == 0xb9) {
+				if (b[1] == 0x00 && b[2] != 0x7f && b[2] != 0x7e)
+					b[2] = 0x7f;
+				else if (b[1] == 0x20)
+					b[2] = 0x00;
+			}
+		}
+		// On non-drum channels, map non-XG GS/SC-88 variation banks (MSB 1..63) to XG standard bank (MSB 0)
+		// so instruments do not hit empty XG banks ("Silence").
+		if (b.size() >= 3 && (b[0] & 0xf0) == 0xb0 && (b[0] & 0x0f) != 9 && b[1] == 0x00) {
+			const u8 msb = b[2];
+			if (msb > 0 && msb < 64) {
+				b[2] = 0x00;
+			}
 		}
 	}
 }
