@@ -1,19 +1,20 @@
-# Re-run continuous-release jobs that never got a runner (see doc/release-builds.md).
+# Перезапуск задач непрерывной сборки (release), которым не достался раннер (см. doc/release-builds.md).
 #
-# When GitHub is short of hosted macOS runners, pkg-macos can sit in the queue
-# for 15 minutes and then end with "The job was not acquired by Runner of type
-# hosted even after multiple attempts". It ran no steps, `publish` is skipped,
-# and the downloads stay old until the next schedule. This re-runs the failed
-# jobs of such a run, at most twice (run_attempt < 3).
+# Когда на GitHub не хватает размещённых (hosted) раннеров macOS, задача pkg-macos может провисеть
+# в очереди 15 минут, а затем завершиться с ошибкой «The job was not acquired by Runner of type
+# hosted even after multiple attempts» («Задаче не удалось получить раннер типа hosted даже после
+# нескольких попыток»). При этом не выполняется ни один шаг, этап `publish` пропускается,
+# а файлы для скачивания остаются старыми до следующего запуска по расписанию. Этот воркфлоу
+# перезапускает упавшие задачи такого запуска максимум дважды (run_attempt < 3).
 #
-# Only jobs that ended with zero steps count: a real build or test failure is
-# left alone, so a broken main still never gets published.
+# Учитываются только те задачи, которые завершились с нулём выполненных шагов: реальные ошибки
+# сборки или тестов не трогаются, чтобы сломанная ветка main никогда не попала в публикацию.
 
-name: continuous-release-retry
+name: Автоповтор релизных сборок
 
 on:
   workflow_run:
-    workflows: [continuous-release]
+    workflows: [release-linux, release-macos, release-windows]
     types: [completed]
 
 permissions:
@@ -21,18 +22,19 @@ permissions:
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    if: (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') && github.event.workflow_run.run_attempt < 3
     runs-on: ubuntu-latest
     steps:
-      - env:
+      - name: Проверка и перезапуск зависших задач
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           stuck="$(gh run view "$RUN_ID" --json jobs --jq '[.jobs[] | select((.conclusion == "failure" or .conclusion == "cancelled") and (.steps | length) == 0) | .name] | join(" ")')"
           if [ -z "$stuck" ]; then
-            echo "every failed job ran steps: a real failure, not retrying"
+            echo "Все упавшие задачи успели запустить шаги: это реальная ошибка, перезапуск не требуется"
             exit 0
           fi
-          echo "never got a runner: $stuck"
+          echo "Не удалось получить раннер для задач: $stuck"
           gh run rerun "$RUN_ID" --failed
