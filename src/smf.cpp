@@ -103,6 +103,28 @@ std::string title_text(const std::string &raw)
 #endif
 	return std::string();
 }
+
+// Keep channel 10 (index 9) on standard XG drums (MSB 127) when a MIDI file
+// sends Bank Select MSB=0 on ch 10 without explicitly setting XG Part Mode = Normal.
+void normalize_ch10_drums(std::vector<event> &events)
+{
+	bool explicit_normal[256] = {};
+	for (const event &e : events) {
+		const auto &b = e.bytes;
+		// XG Parameter Change: F0 43 1n 4C 08 09 07 00 F7 (Part 10 Mode = Normal)
+		if (b.size() >= 8 && b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
+		    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
+			explicit_normal[e.port] = true;
+		}
+	}
+	for (event &e : events) {
+		if (explicit_normal[e.port])
+			continue;
+		if (e.bytes.size() >= 3 && e.bytes[0] == 0xb9 && e.bytes[1] == 0x00 && e.bytes[2] == 0x00) {
+			e.bytes[2] = 0x7f;
+		}
+	}
+}
 } // namespace
 
 void song_meta::bar_beat(double sec, int &bar, int &beat, double &bpm) const
@@ -331,6 +353,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 		}
 		out.push_back({ sec, e.bytes, e.port });
 	}
+	normalize_ch10_drums(out);
 	return true;
 }
 
