@@ -192,6 +192,49 @@ std::string title_text(const std::string &raw)
 	return std::string();
 }
 
+std::string detect_format(const std::vector<event> &events)
+{
+	bool has_xg = false;
+	bool has_gs = false;
+	bool has_gm2 = false;
+	bool has_gm = false;
+	bool has_gs_banks = false;
+	for (const event &e : events) {
+		const auto &b = e.bytes;
+		if (b.size() >= 6 && b[0] == 0xf0) {
+			// Universal Non-Real-Time SysEx: GM / GM2 System On (F0 7E 7F 09 01/03 F7)
+			if (b[1] == 0x7e && b[3] == 0x09) {
+				if (b[4] == 0x03)
+					has_gm2 = true;
+				else if (b[4] == 0x01)
+					has_gm = true;
+			}
+			// Roland GS SysEx (F0 41 dev 42 12 ...)
+			if (b[1] == 0x41 && b[3] == 0x42 && b[4] == 0x12) {
+				has_gs = true;
+			}
+			// Yamaha XG SysEx (F0 43 1n 4C ...)
+			if (b[1] == 0x43 && (b[2] & 0xf0) == 0x10 && b[3] == 0x4c) {
+				has_xg = true;
+			}
+		}
+		if ((b[0] & 0xf0) == 0xb0 && b.size() >= 3) {
+			const int ch = b[0] & 0x0f;
+			if (ch != 9 && b[1] == 0x00 && b[2] >= 1 && b[2] <= 63)
+				has_gs_banks = true;
+		}
+	}
+	if (has_xg)
+		return "XG";
+	if (has_gs || has_gs_banks)
+		return "GS";
+	if (has_gm2)
+		return "GM2";
+	if (has_gm)
+		return "GM";
+	return "SMF";
+}
+
 // Keep channel 10 (index 9) on standard XG drums (MSB 127, LSB 0) when a MIDI file
 // sends non-drum Bank Select or Part Mode = Normal without explicitly requesting
 // a melodic XG voice, and normalize unsupported GS bank MSB (1..63) on melodic channels
@@ -471,6 +514,8 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 		}
 		out.push_back({ sec, e.bytes, e.port });
 	}
+	if (meta)
+		meta->format = detect_format(out);
 	normalize_xg_gs_banks(out);
 	return true;
 }
