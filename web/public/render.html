@@ -1,46 +1,45 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
     <head>
         <link rel="icon" href="data:," />
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>S-MU2000 Offline Render</title>
+        <title>S-MU2000-RU — Офлайн-рендеринг</title>
         <link rel="stylesheet" href="style.css" />
     </head>
     <body>
-        <div class="nav"><a href="index.html">← S-MU2000 Web</a></div>
-        <h1>Offline Render</h1>
+        <div class="nav"><a href="index.html">← На главную S-MU2000 Web</a></div>
+        <h1>Офлайн-рендеринг</h1>
         <p class="note">
-            Renders a MIDI file through the MU2000's own firmware (dumped from your unit) to WAV,
-            entirely in this tab. You need ROMs extracted from your own
-            MU2000 (see
+            Рендерит MIDI-файл в WAV через собственную прошивку MU2000 (снятую с вашего устройства)
+            полностью в этой вкладке браузера. Потребуются файлы ROM, извлечённые из вашего
+            собственного MU2000 (см.
             <a
-                href="https://github.com/tarboh/S-MU2000/blob/main/doc/manual.en.md#2-preparing-the-roms"
-                >Preparing the ROMs</a
-            >); they are stored locally in your browser and never uploaded
-            anywhere.
+                href="https://github.com/KobanOff/S-MU2000-RU/blob/main/doc/manual.en.md#2-preparing-the-roms"
+                >Подготовка файлов ROM</a
+            >); они сохраняются локально в вашем браузере и никуда не загружаются.
         </p>
 
         <div class="card">
-            <label class="btn" for="roms">Choose ROM folder…</label>
+            <label class="btn" for="roms">Выбрать папку с ROM…</label>
             <input type="file" id="roms" webkitdirectory hidden />
-            <span id="romFolder" class="note">your roms/ directory</span>
+            <span id="romFolder" class="note">ваша папка roms/</span>
             <ul id="romList"></ul>
             <div class="row">
-                <button class="btn" id="forgetRoms">Forget stored ROMs</button>
+                <button class="btn" id="forgetRoms">Удалить сохранённые ROM</button>
             </div>
-            <p class="note">Picked ROMs are stored locally in this browser.</p>
+            <p class="note">Выбранные файлы ROM хранятся локально в этом браузере.</p>
         </div>
 
         <div class="card">
-            <label class="btn" for="midi">Choose MIDI file…</label>
+            <label class="btn" for="midi">Выбрать MIDI-файл…</label>
             <input type="file" id="midi" accept=".mid,.midi" hidden />
-            <span id="midiName" class="note">no file</span>
+            <span id="midiName" class="note">файл не выбран</span>
         </div>
 
         <div class="card">
             <div class="row">
-                <button class="btn primary" id="render" disabled>Render</button>
+                <button class="btn primary" id="render" disabled>Рендерить в WAV</button>
             </div>
             <progress id="progress" max="1" value="0"></progress>
             <span id="status"></span>
@@ -49,7 +48,7 @@
         <div class="card" id="result" hidden>
             <audio id="player" controls></audio>
             <br />
-            <a id="download">Render something first</a>
+            <a id="download">Сначала выполните рендеринг</a>
         </div>
 
         <script type="module">
