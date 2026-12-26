@@ -1,70 +1,70 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
     <head>
         <link rel="icon" href="data:," />
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>S-MU2000 MIDI Playback</title>
+        <title>S-MU2000-RU — Воспроизведение MIDI</title>
         <link rel="stylesheet" href="style.css" />
     </head>
     <body>
-        <div class="nav"><a href="index.html">← S-MU2000 Web</a></div>
-        <h1>MIDI Playback</h1>
+        <div class="nav"><a href="index.html">← На главную S-MU2000 Web</a></div>
+        <h1>Воспроизведение MIDI</h1>
         <p class="note">
-            Boots the synth in an AudioWorklet and plays a MIDI file through
-            it in realtime. You need ROMs extracted from your own MU2000 (see
+            Запускает синтезатор в AudioWorklet и проигрывает через него MIDI-файл
+            в реальном времени. Потребуются файлы ROM, извлечённые из вашего
+            собственного MU2000 (см.
             <a
-                href="https://github.com/tarboh/S-MU2000/blob/main/doc/manual.en.md#2-preparing-the-roms"
-                >Preparing the ROMs</a
-            >); they are stored locally in your browser and never uploaded
-            anywhere.
+                href="https://github.com/KobanOff/S-MU2000-RU/blob/main/doc/manual.en.md#2-preparing-the-roms"
+                >Подготовка файлов ROM</a
+            >); они сохраняются локально в вашем браузере и никуда не загружаются.
         </p>
 
         <div class="card">
-            <label class="btn" for="roms">Choose ROM folder…</label>
+            <label class="btn" for="roms">Выбрать папку с ROM…</label>
             <input type="file" id="roms" webkitdirectory hidden />
-            <span id="romFolder" class="note">your roms/ directory</span>
+            <span id="romFolder" class="note">ваша папка roms/</span>
             <ul id="romList"></ul>
             <div class="row">
-                <button class="btn" id="forgetRoms">Forget stored ROMs</button>
+                <button class="btn" id="forgetRoms">Удалить сохранённые ROM</button>
             </div>
-            <p class="note">Picked ROMs are stored locally in this browser.</p>
+            <p class="note">Выбранные файлы ROM хранятся локально в этом браузере.</p>
         </div>
 
         <div class="card">
             <div class="row">
                 <button class="btn primary" id="boot" disabled>
-                    Boot synth
+                    Запустить синтезатор
                 </button>
-                <button class="btn" id="panic" disabled>Panic</button>
+                <button class="btn" id="panic" disabled>Сброс нот (Panic)</button>
                 <label>
                     <input type="checkbox" id="fastSynth" checked />
-                    Fast synth
+                    Быстрый синтезатор (Fast synth)
                 </label>
             </div>
             <p class="note">
-                Fast synth plays back lighter (exact emulation needs a very
-                powerful PC). Takes effect when the synth boots and locks
-                afterwards.
+                Быстрый режим снижает нагрузку на процессор (точная эмуляция требует
+                очень мощного ПК). Применяется при запуске синтезатора и фиксируется
+                до перезапуска.
             </p>
             <progress id="progress" max="1" value="0"></progress>
             <span id="status"></span>
         </div>
 
         <div class="card">
-            <label class="btn" for="midi">Choose MIDI file…</label>
+            <label class="btn" for="midi">Выбрать MIDI-файл…</label>
             <input type="file" id="midi" accept=".mid,.midi" hidden />
-            <span id="midiName" class="note">no file</span>
+            <span id="midiName" class="note">файл не выбран</span>
             <p class="note">
-                Picking another file while playing replaces the song
-                immediately.
+                При выборе другого файла во время воспроизведения композиция
+                переключается мгновенно.
             </p>
         </div>
 
         <div class="card">
             <div class="row">
-                <button class="btn primary" id="play" disabled>Play</button>
-                <button class="btn" id="stop" disabled>Stop</button>
+                <button class="btn primary" id="play" disabled>Воспроизвести</button>
+                <button class="btn" id="stop" disabled>Стоп</button>
             </div>
             <progress id="songProgress" max="1" value="0"></progress>
             <span id="songStatus"></span>
