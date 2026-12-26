@@ -38,10 +38,12 @@ public:
 	enum class state { stopped, playing, paused, chasing };
 	struct entry {
 		std::string path;
-		std::string name;     // ファイル名
-		std::string title;    // 曲名（ファイルに無ければ空）
-		double length = 0;    // 秒
-		int ports = 1;        // 使っている口の数
+		std::string name;         // ファイル名
+		std::string title;        // 曲名（ファイルに無ければ空）
+		std::string format = "SMF"; // XG / GS / GM2 / GM / SMF
+		double length = 0;        // 秒
+		int ports = 1;            // 使っている口の数
+		int added_order = 0;      // 元の追加順
 		// 読み込んだ中身。path が空の曲（iOS のファイル選択、wasm）はこれが
 		// 唯一の持ち物で、path のある曲は高々ここで読み直す 위한 に使う
 		std::vector<smf::event> evs;
@@ -85,6 +87,7 @@ public:
 	                     std::string &err, int *index = nullptr);
 	void remove(int index);              // 鳴らしている曲を消したら止まる
 	void move(int from, int to);         // 並べ替え
+	void sort_by(int column, bool ascending); // 列で並べ替え（0=#, 1=曲名, 2=形式, 3=長さ）
 	void clear();                        // 止めて、全部消す
 	// 一覧が変わるたびに増える数（保存する側が、変わったかを見る）と、一覧の道だけ（中身がメモリにだけある曲は除く）
 	unsigned revision() const { return m_rev.load(std::memory_order_relaxed); }
