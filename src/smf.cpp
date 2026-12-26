@@ -121,21 +121,52 @@ std::string cp1251_to_utf8(const std::string &raw)
 	return out;
 }
 
+bool is_valid_shift_jis(const std::string &raw)
+{
+	bool has_mb = false;
+	for (size_t i = 0; i < raw.size();) {
+		const u8 c = u8(raw[i]);
+		if (c < 0x80) {
+			if (c < 0x20 && c != '\t')
+				return false;
+			i++;
+		} else if (c >= 0xa1 && c <= 0xdf) {
+			// Half-width katakana
+			has_mb = true;
+			i++;
+		} else if ((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xfc)) {
+			if (i + 1 >= raw.size())
+				return false;
+			const u8 c2 = u8(raw[i + 1]);
+			if (!((c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xfc)))
+				return false;
+			has_mb = true;
+			i += 2;
+		} else {
+			return false;
+		}
+	}
+	return has_mb;
+}
+
 bool looks_like_cp1251(const std::string &raw)
 {
-	int cyr = 0;
+	int cyr = 0, bad = 0;
 	for (unsigned char c : raw) {
 		if (c >= 0xc0 || c == 0xa8 || c == 0xb8)
 			cyr++;
+		else if (c >= 0x80 && c < 0xc0)
+			bad++;
 	}
-	return cyr >= 2;
+	return cyr >= 2 && bad == 0;
 }
 
-// 曲名を UTF-8 に。UTF-8 として読めればそのまま。読めなければ Windows-1251（ロシア語）または
-// Shift_JIS（日本の曲に多い）から直し、ほかは空にする（画面は UTF-8 しか出せない。空ならファイル名を出す）
+// 曲名を UTF-8 に。UTF-8 として読めればそのまま。読めなければ Windows-1251（ロシア語）を試し、
+// ほかは空にする（画面は UTF-8 しか出せない。空ならファイル名を出す）
 std::string title_text(const std::string &raw)
 {
 	bool utf8 = true;
+	bool has_cjk = false;
 	for (size_t i = 0; i < raw.size() && utf8;) {
 		const u8 c = u8(raw[i]);
 		const int more = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
@@ -146,26 +177,19 @@ std::string title_text(const std::string &raw)
 		for (int k = 1; k <= more; k++)
 			if ((u8(raw[i + size_t(k)]) & 0xc0) != 0x80)
 				utf8 = false;
+		if (more >= 2)
+			has_cjk = true;
 		i += size_t(more) + 1;
 	}
 	if (utf8)
-		return raw;
+		return has_cjk ? std::string() : raw;
+	// If the string is valid Shift_JIS (Japanese), return empty so the UI shows the clean filename
+	// instead of missing-glyph boxes when Japanese fonts are not loaded.
+	if (is_valid_shift_jis(raw))
+		return std::string();
 	if (looks_like_cp1251(raw))
 		return cp1251_to_utf8(raw);
-#ifdef _WIN32
-	const int wn = MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, raw.data(), int(raw.size()), nullptr, 0);
-	if (wn > 0) {
-		std::wstring w(size_t(wn), L'\0');
-		MultiByteToWideChar(932, 0, raw.data(), int(raw.size()), w.data(), wn);
-		const int un = WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, nullptr, 0, nullptr, nullptr);
-		if (un > 0) {
-			std::string u(size_t(un), '\0');
-			WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, u.data(), un, nullptr, nullptr);
-			return u;
-		}
-	}
-#endif
-	return cp1251_to_utf8(raw);
+	return std::string();
 }
 
 // Keep channel 10 (index 9) on standard XG drums (MSB 127, LSB 0) when a MIDI file
