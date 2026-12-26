@@ -4,6 +4,7 @@
 #include "bend_thinner.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <random>
 
@@ -98,6 +99,16 @@ std::string normalize_title(const std::string &raw)
 			clean.push_back(char(c));
 	return clean;
 }
+
+std::string ascii_lower(const std::string &s)
+{
+	std::string out = s;
+	for (char &c : out)
+		if (c >= 'A' && c <= 'Z')
+			c = char(c - 'A' + 'a');
+	return out;
+}
+
 bool has_initial_reset(const std::vector<smf::event> &events)
 {
 	for (const auto &e : events) {
@@ -161,13 +172,14 @@ std::string player::name() const
 // Единая точка создания элемента списка: длительность и число портов определяются здесь,
 // чтобы совпадать с тем, что поток воспроизведения выводит в строку состояния
 static player::entry make_entry(const std::string &path, const std::string &name,
-                                const std::string &title,
+                                const smf::song_meta &meta,
                                 const std::vector<smf::event> &evs)
 {
 	player::entry e;
 	e.path = path;
 	e.name = name;
-	e.title = normalize_title(title);
+	e.title = normalize_title(meta.title);
+	e.format = meta.format.empty() ? "SMF" : meta.format;
 	e.length = evs.back().time;
 	for (const smf::event &x : evs)
 		e.ports = std::max(e.ports, int(x.port) + 1);
@@ -193,8 +205,12 @@ bool player::add(const std::string &path, std::string &err, int *index)
 		err = "пустой файл";
 		return false;
 	}
-	entry e = make_entry(path, file_name(path), meta.title, evs);
+	entry e = make_entry(path, file_name(path), meta, evs);
 	std::lock_guard<std::mutex> lock(m_lock);
+	int max_order = 0;
+	for (const entry &item : m_list)
+		max_order = std::max(max_order, item.added_order);
+	e.added_order = max_order + 1;
 	m_list.push_back(std::move(e));
 	m_order.clear();
 	m_rev++;
@@ -214,9 +230,13 @@ bool player::add_from_memory(const u8 *data, size_t size, const std::string &nam
 		err = "пустой файл";
 		return false;
 	}
-	entry e = make_entry(std::string(), name, meta.title, evs);
+	entry e = make_entry(std::string(), name, meta, evs);
 	e.evs = std::move(evs);   // у композиции в памяти нет пути, здесь хранятся все её события
 	std::lock_guard<std::mutex> lock(m_lock);
+	int max_order = 0;
+	for (const entry &item : m_list)
+		max_order = std::max(max_order, item.added_order);
+	e.added_order = max_order + 1;
 	m_list.push_back(std::move(e));
 	m_order.clear();
 	m_rev++;
@@ -224,6 +244,7 @@ bool player::add_from_memory(const u8 *data, size_t size, const std::string &nam
 		*index = int(m_list.size()) - 1;
 	return true;
 }
+
 void player::remove(int index)
 {
 	bool was_current = false;
@@ -272,6 +293,71 @@ void player::move(int from, int to)
 	else if (to <= c && c < from)
 		c++;
 	m_cur.store(c, std::memory_order_relaxed);
+}
+
+void player::sort_by(int column, bool ascending)
+{
+	std::lock_guard<std::mutex> lock(m_lock);
+	const int n = int(m_list.size());
+	if (n <= 1)
+		return;
+
+	const int cur = m_cur.load(std::memory_order_relaxed);
+	std::vector<int> idx(size_t(n));
+	for (int i = 0; i < n; i++)
+		idx[size_t(i)] = i;
+
+	auto display_name = [](const entry &e) -> std::string {
+		return ascii_lower(e.title.empty() ? e.name : e.title);
+	};
+
+	std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) {
+		const entry &ea = m_list[size_t(a)];
+		const entry &eb = m_list[size_t(b)];
+		int cmp = 0;
+		switch (column) {
+		case 0: // # (исходный порядок добавления)
+			cmp = (ea.added_order < eb.added_order) ? -1 : (ea.added_order > eb.added_order ? 1 : 0);
+			break;
+		case 1: { // Композиция
+			const std::string na = display_name(ea);
+			const std::string nb = display_name(eb);
+			cmp = (na < nb) ? -1 : (na > nb ? 1 : 0);
+			break;
+		}
+		case 2: { // Формат
+			if (ea.format != eb.format)
+				cmp = (ea.format < eb.format) ? -1 : 1;
+			else {
+				const std::string na = display_name(ea);
+				const std::string nb = display_name(eb);
+				cmp = (na < nb) ? -1 : (na > nb ? 1 : 0);
+			}
+			break;
+		}
+		case 3: // Длительность
+			cmp = (ea.length < eb.length) ? -1 : (ea.length > eb.length ? 1 : 0);
+			break;
+		default:
+			cmp = (ea.added_order < eb.added_order) ? -1 : (ea.added_order > eb.added_order ? 1 : 0);
+			break;
+		}
+		return ascending ? (cmp < 0) : (cmp > 0);
+	});
+
+	std::vector<entry> sorted;
+	sorted.reserve(size_t(n));
+	int new_cur = cur;
+	for (int i = 0; i < n; i++) {
+		if (idx[size_t(i)] == cur)
+			new_cur = i;
+		sorted.push_back(std::move(m_list[size_t(idx[size_t(i)])]));
+	}
+	m_list = std::move(sorted);
+	m_order.clear();
+	m_rev++;
+	if (cur >= 0 && cur < n)
+		m_cur.store(new_cur, std::memory_order_relaxed);
 }
 
 void player::clear()
