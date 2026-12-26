@@ -105,26 +105,6 @@ jobs:
         run: |
           git tag -f continuous "${{ github.sha }}"
           git push -f origin refs/tags/continuous
-      - name: Add ROMs if configured
-        env:
-          ROMS_URL: ${{ secrets.ROMS_URL }}
-        run: |
-          python3 -c '
-          import os, shutil, urllib.request, zipfile
-          url = os.environ.get("ROMS_URL", "").strip()
-          if url:
-              urllib.request.urlretrieve(url, "roms.zip")
-              with zipfile.ZipFile("roms.zip") as zf:
-                  zf.extractall("roms_tmp")
-              os.makedirs("artifacts/dist-windows/roms", exist_ok=True)
-              for root, _, files in os.walk("roms_tmp"):
-                  if "mu2000_flash.bin" in files:
-                      shutil.copytree(root, "artifacts/dist-windows/roms", dirs_exist_ok=True)
-                      break
-              else:
-                  raise RuntimeError("mu2000_flash.bin not found inside roms.zip")
-              os.remove("roms.zip")
-              shutil.rmtree("roms_tmp")
           '
       - run: |
           SHA="$(git rev-parse --short HEAD)"
