@@ -1,87 +1,109 @@
 <!doctype html>
-<html lang="ru">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>S-MU2000-RU — Веб-демо синтезатора Yamaha MU2000</title>
-    <link rel="stylesheet" href="style.css" />
-  </head>
-  <body>
-    <main class="container">
-      <header class="hero">
-        <h1>S-MU2000-RU</h1>
-        <p class="lead">
-          Программный эмулятор тон-генератора Yamaha MU2000 с открытым исходным кодом и русским интерфейсом.
-          Запускает оригинальную прошивку, извлечённую из вашего синтезатора, как автономный плеер с панелью
-          в стиле реального устройства, как плагин VST3 / CLAP / Audio Unit — или прямо здесь, в вашем браузере.
-        </p>
-        <figure class="hero-shot">
-          <img src="mu_screenshot.png" alt="Интерфейс синтезатора S-MU2000" />
-          <figcaption>Автономный плеер доступен для Windows, macOS и Linux.</figcaption>
+<html lang="en">
+    <head>
+        <link rel="icon" href="data:," />
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            name="description"
+            content="S-MU2000: an open source Yamaha MU2000 emulator — desktop player, DAW plug-in, and browser demo."
+        />
+        <title>S-MU2000</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <header>
+            <h1>S-MU2000</h1>
+            <p class="lede">
+                An open source Yamaha MU2000 emulator. It runs the MU2000's own firmware, dumped
+                from your unit, as a desktop player with a hardware-style panel,
+                as a VST3 / CLAP / Audio Unit plug-in — or try it right
+                here in your browser below.
+            </p>
+        </header>
+
+        <figure class="hero">
+            <img
+                src="mu_screenshot.png"
+                alt="S-MU2000 synthesizer interface"
+                loading="lazy"
+            />
+            <figcaption class="note">
+                The native player pictured above is available for Windows, macOS
+                and Linux Desktop.
+            </figcaption>
         </figure>
-      </header>
 
-      <section class="demo-section">
-        <h2>Веб-демо (WebAssembly)</h2>
-        <p>
-          Тон-генератор MU2000 прямо в браузере, работающий на оригинальной прошивке и ваших файлах ROM.
-          Офлайн-рендеринг использует полную точную эмуляцию, а живое воспроизведение запускается в облегчённом
-          режиме (Fast synth), чтобы уверенно работать на обычных ПК.
+        <h2>Web Demo</h2>
+        <p class="lede">
+            The MU2000 tone generator in your browser, emulated from its own
+            firmware and ROMs. Offline render runs the full emulation; live
+            playback starts in a lighter mode (Fast synth) so it keeps up on
+            ordinary PCs. Fully open source.
         </p>
 
-        <div class="cards">
-          <a class="card" href="live.html">
-            <span class="badge">В реальном времени</span>
-            <h3>Живая игра (Live playback)</h3>
-            <p>Запустите синтезатор и играйте в реальном времени с подключённых WebMIDI-устройств.</p>
-            <span class="meta">По умолчанию Fast synth (для полной эмуляции нужен мощный ПК) · WebMIDI в Chromium</span>
-          </a>
-
-          <a class="card" href="play.html">
-            <span class="badge">В реальном времени</span>
-            <h3>Воспроизведение MIDI</h3>
-            <p>Загрузите синтезатор и проигрывайте через него MIDI-файлы в реальном времени.</p>
-            <span class="meta">Режим Fast synth · шкала прогресса · смена файлов на лету</span>
-          </a>
-
-          <a class="card" href="render.html">
-            <span class="badge">Точная эмуляция</span>
-            <h3>Офлайн-рендеринг в WAV</h3>
-            <p>Укажите файлы ROM и MIDI-файл, отрендерите аудио в WAV, прослушайте или скачайте результат.</p>
-            <span class="meta">Та же прошивка и точность, что и в десктопной версии</span>
-          </a>
-
-          <a class="card" href="https://github.com/KobanOff/S-MU2000-RU/releases" target="_blank" rel="noopener">
-            <span class="badge">Десктоп</span>
-            <h3>Скачать для компьютера</h3>
-            <p>Полноценная версия с передней панелью и редактором — готовые сборки или сборка по инструкции.</p>
-            <span class="meta">Windows · Linux · macOS</span>
-          </a>
+        <div class="choices">
+            <a class="card" href="live.html">
+                <p><span class="badge">Realtime</span></p>
+                <h2>Live playback</h2>
+                <p>Boot the synth, play it from WebMIDI inputs in realtime.</p>
+                <p class="meta">Fast synth by default (full emulation needs a fast PC) · Chromium for WebMIDI</p>
+            </a>
+            <a class="card" href="play.html">
+                <p><span class="badge">Realtime</span></p>
+                <h2>MIDI playback</h2>
+                <p>Boot the synth, then play a MIDI file through it live.</p>
+                <p class="meta">Fast synth · playback progress · swap files anytime</p>
+            </a>
+            <a class="card" href="render.html">
+                <p><span class="badge">Exact</span></p>
+                <h2>Offline render</h2>
+                <p>
+                    Upload ROMs + a MIDI file, render to WAV, play or download.
+                </p>
+                <p class="meta">Same firmware as the native renderer</p>
+            </a>
+            <a
+                class="card"
+                href="https://github.com/tarboh/S-MU2000/blob/main/doc/manual.en.md"
+            >
+                <p><span class="badge">Desktop</span></p>
+                <h2>Download for desktop</h2>
+                <p>
+                    The full native player with its interface — build it
+                    yourself with the manual.
+                </p>
+                <p class="meta">Windows · Linux · macOS</p>
+            </a>
         </div>
-      </section>
 
-      <section class="notes">
-        <h2>Полезно знать</h2>
-        <ul>
-          <li>
-            Файлы ROM остаются только на вашем компьютере — выбираются один раз, сохраняются локально в браузере
-            и никуда не загружаются. Извлеките их из вашего MU2000 —
-            <a href="https://github.com/KobanOff/S-MU2000-RU/blob/main/doc/manual.en.md#2-preparing-the-roms" target="_blank" rel="noopener">инструкция по подготовке ROM</a>.
-          </li>
-          <li>
-            Десктопная версия даёт полный доступ к передней панели устройства и всем настройкам. Браузерный вариант
-            предназначен для быстрого ознакомления.
-          </li>
-          <li>
-            Для живого воспроизведения требуется производительный процессор; офлайн-рендеринг работает с максимальной
-            точностью на любом компьютере.
-          </li>
-        </ul>
-      </section>
+        <div class="card">
+            <h2>Good to know</h2>
+            <ul class="ticks">
+                <li>
+                    ROMs stay on your machine — picked once, stored in the
+                    browser, never uploaded anywhere. Extract them from your
+                    own MU2000 —
+                    <a
+                        href="https://github.com/tarboh/S-MU2000/blob/main/doc/manual.en.md#2-preparing-the-roms"
+                        >Preparing the ROMs</a
+                    >.
+                </li>
+                <li>
+                    The desktop version gives you the full GUI panel access and full control.
+                    This is just a demo.
+                </li>
+                <li>
+                    Live playback needs a powerful computer; offline render is
+                    exact on any machine.
+                </li>
+            </ul>
+        </div>
 
-      <footer class="footer">
-        <a href="https://github.com/KobanOff/S-MU2000-RU" target="_blank" rel="noopener">Исходный код на GitHub ↗</a>
-      </footer>
-    </main>
-  </body>
+        <footer>
+            <a class="project-link" href="https://github.com/tarboh/S-MU2000">
+                View source on GitHub ↗
+            </a>
+        </footer>
+    </body>
 </html>
