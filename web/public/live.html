@@ -1,97 +1,69 @@
 <!doctype html>
-<html lang="en">
-    <head>
-        <link rel="icon" href="data:," />
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>S-MU2000 Live</title>
-        <link rel="stylesheet" href="style.css" />
-    </head>
-    <body>
-        <div class="nav"><a href="index.html">← S-MU2000 Web</a></div>
-        <h1>Live Playback</h1>
-        <p class="note">
-            Boots the synth in an AudioWorklet and plays it from WebMIDI inputs
-            (up to 4 ports, A–D) in realtime. You need ROMs extracted from
-            your own MU2000 (see
-            <a
-                href="https://github.com/tarboh/S-MU2000/blob/main/doc/manual.en.md#2-preparing-the-roms"
-                >Preparing the ROMs</a
-            >); they are stored locally in your browser and never uploaded
-            anywhere. Works best in the Firefox browser.
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>S-MU2000-RU — Живая игра (Live)</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <p><a href="index.html">← S-MU2000 Веб</a></p>
+
+      <h1>Живая игра (Live Playback)</h1>
+      <p>
+        Запускает синтезатор в AudioWorklet и воспроизводит звук с подключённых WebMIDI-входов (до 4 портов, A–D)
+        в реальном времени. Для работы требуются файлы ROM, извлечённые из вашего собственного MU2000
+        (см. <a href="https://github.com/KobanOff/S-MU2000-RU/blob/main/doc/manual.en.md#2-preparing-the-roms" target="_blank" rel="noopener">Подготовка файлов ROM</a>);
+        они сохраняются локально в вашем браузере и никуда не загружаются. Лучше всего работает в браузере Firefox.
+      </p>
+
+      <section class="card">
+        <div>
+          <button id="pick-roms" type="button">Выбрать папку ROM…</button>
+          <span id="rom-status">ваша папка roms/</span>
+        </div>
+        <div>
+          <button id="forget-roms" type="button">Забыть сохранённые ROM</button>
+        </div>
+        <p class="muted">Выбранные файлы ROM хранятся локально в этом браузере.</p>
+      </section>
+
+      <section class="card">
+        <div>
+          <button id="boot" type="button">Запустить синтезатор</button>
+          <button id="panic" type="button">Сброс нот (Panic)</button>
+          <button id="test-tone" type="button">Тестовый тон</button>
+        </div>
+
+        <label>
+          <input id="fast-synth" type="checkbox" checked />
+          Облегчённый режим (Fast synth)
+        </label>
+        <p class="muted">
+          Не идеально точная эмуляция, но полный режим требует очень мощного ПК. Применяется при запуске синтезатора
+          и блокируется во время работы.
         </p>
 
-        <div class="card">
-            <label class="btn" for="roms">Choose ROM folder…</label>
-            <input type="file" id="roms" webkitdirectory hidden />
-            <span id="romFolder" class="note">your roms/ directory</span>
-            <ul id="romList"></ul>
-            <div class="row">
-                <button class="btn" id="forgetRoms">Forget stored ROMs</button>
-            </div>
-            <p class="note">Picked ROMs are stored locally in this browser.</p>
+        <p id="synth-status"></p>
+      </section>
+
+      <section class="card">
+        <div>
+          <button id="enable-midi" type="button">Включить MIDI</button>
+          <span id="midi-status">нет доступа</span>
         </div>
 
-        <div class="card">
-            <div class="row">
-                <button class="btn primary" id="start" disabled>
-                    Boot synth
-                </button>
-                <button class="btn" id="panic" disabled>Panic</button>
-                <button class="btn" id="tone" disabled>Test tone</button>
-            </div>
-            <div class="row">
-                <label>
-                    <input type="checkbox" id="fastSynth" checked />
-                    Fast synth
-                </label>
-            </div>
-            <p class="note">
-                Not perfectly accurate, but true emulation requires a very
-                powerful PC. Takes effect when the synth boots and locks
-                afterwards.
-            </p>
-            <progress id="progress" max="1" value="0"></progress>
-            <span id="status"></span>
+        <div class="ports">
+          <div><strong>A</strong> <span id="port-a-count">0</span></div>
+          <div><strong>B</strong> <span id="port-b-count">0</span></div>
+          <div><strong>C</strong> <span id="port-c-count">0</span></div>
+          <div><strong>D</strong> <span id="port-d-count">0</span></div>
         </div>
 
-        <div class="card">
-            <div class="row">
-                <button class="btn" id="midi" disabled>Enable MIDI</button>
-                <span id="midiState" class="note">no access</span>
-            </div>
-            <div id="devices"></div>
-        </div>
-
-        <div class="card">
-            <div class="ports">
-                <div class="port">
-                    <div class="dot" id="dot0"></div>
-                    <div>A</div>
-                    <div class="count" id="count0">0</div>
-                </div>
-                <div class="port">
-                    <div class="dot" id="dot1"></div>
-                    <div>B</div>
-                    <div class="count" id="count1">0</div>
-                </div>
-                <div class="port">
-                    <div class="dot" id="dot2"></div>
-                    <div>C</div>
-                    <div class="count" id="count2">0</div>
-                </div>
-                <div class="port">
-                    <div class="dot" id="dot3"></div>
-                    <div>D</div>
-                    <div class="count" id="count3">0</div>
-                </div>
-            </div>
-            <div id="lastMessage">no MIDI yet</div>
-        </div>
-
-        <script type="module">
-            import { init } from "./live.js";
-            init();
-        </script>
-    </body>
+        <p id="midi-log" class="muted">MIDI-сообщений пока нет</p>
+      </section>
+    </main>
+    <script type="module" src="live.js"></script>
+  </body>
 </html>
