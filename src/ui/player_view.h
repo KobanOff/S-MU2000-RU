@@ -136,14 +136,32 @@ public:
 		// ---- 一覧。ダブルクリックで鳴らす。行を引いて並べ替える。× で消す
 		const float foot = ImGui::GetFrameHeightWithSpacing() * 2.0f + (m_note.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
 		int remove = -1, play_now = -1, move_from = -1, move_to = -1;
-		if (ImGui::BeginTable("playlist", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
-		                      ImVec2(0, -foot))) {
+		const ImGuiTableFlags tbl_flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV |
+		                                  ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
+		if (ImGui::BeginTable("playlist", 5, tbl_flags, ImVec2(0, -foot))) {
 			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, fs * 2.0f);
-			ImGui::TableSetupColumn(UI_TEXT(ply_col_song, "Song"));
-			ImGui::TableSetupColumn(UI_TEXT(ply_col_len, "Length"), ImGuiTableColumnFlags_WidthFixed, fs * 3.5f);
-			ImGui::TableSetupColumn("##x", ImGuiTableColumnFlags_WidthFixed, fs * 1.6f);
+			const char *fmt_col = get_lang() == lang::ja ? "\xe5\xbd\xa2\xe5\xbc\x8f" :
+			                      (get_lang() == lang::ru ? "\xd0\xa4\xd0\xbe\xd1\x80\xd0\xbc\xd0\xb0\xd1\x82" : "Format");
+			ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort, fs * 2.2f);
+			ImGui::TableSetupColumn(UI_TEXT(ply_col_song, "Song"), ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn(fmt_col, ImGuiTableColumnFlags_WidthFixed, fs * 3.8f);
+			ImGui::TableSetupColumn(UI_TEXT(ply_col_len, "Length"), ImGuiTableColumnFlags_WidthFixed, fs * 3.8f);
+			ImGui::TableSetupColumn("##x", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize | ImGuiTableColumnFlags_NoSort, fs * 1.6f);
 			ImGui::TableHeadersRow();
+
+			if (ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs()) {
+				if (specs->SpecsDirty) {
+					if (specs->SpecsCount > 0) {
+						const ImGuiTableColumnSortSpecs &s = specs->Specs[0];
+						const bool asc = s.SortDirection == ImGuiSortDirection_Ascending;
+						m_play.sort_by(int(s.ColumnIndex), asc);
+					} else {
+						m_play.sort_by(0, true);
+					}
+					specs->SpecsDirty = false;
+				}
+			}
+
 			for (int i = 0; i < int(list.size()); i++) {
 				const player::entry &e = list[size_t(i)];
 				ImGui::PushID(i);
@@ -175,6 +193,8 @@ public:
 					ImGui::TextUnformatted(e.title.empty() ? e.name.c_str() : e.title.c_str());
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("%s", e.path.c_str());
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(e.format.c_str());
 				ImGui::TableNextColumn();
 				ImGui::Text("%d:%02d", int(e.length) / 60, int(e.length) % 60);
 				ImGui::TableNextColumn();
