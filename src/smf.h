@@ -54,6 +54,7 @@ struct song_meta {
 	// 曲名。format 0 は最初のトラック、format 1 は最初のトラック（指揮のトラック）の最初のトラック名（`FF 03`）。
 	// 口の名前（「PartA」など）や空のものは曲名にしない。UTF-8 でなければ空（Windows は Shift_JIS から直す）
 	std::string title;
+	std::string format;               // XG, GS, GM2, GM, SMF
 	int ppq = 480;
 	std::vector<tempo_point> tempo;   // 時刻の順。頭に必ず 1 つある（無指定なら 120）
 	std::vector<sig_point> sig;       // 拍子の順。空なら 4/4
