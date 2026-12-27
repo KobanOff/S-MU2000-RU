@@ -1,476 +1,554 @@
+// license:BSD-3-Clause
+//
+// SMF の読み込み。smf.h の説明を参照。
+
+#include "compat/cli_text.h"
 #include "smf.h"
 
+#include <cmath>
+
 #include <algorithm>
-#include <array>
+#include <cstdio>
 #include <cctype>
-#include <cstdint>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <string>
-#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace smf {
+
+int port_from_track_name(const std::string &raw)
+{
+	std::string s;
+	for (char c : raw)
+		if (c != 0)
+			s += char(std::tolower(u8(c)));
+	while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
+		s.pop_back();
+	size_t i = 0;
+	while (i < s.size() && s[i] == ' ')
+		i++;
+	auto sep = [&]() { while (i < s.size() && (s[i] == ' ' || s[i] == '-' || s[i] == '_')) i++; };
+	bool part = false;
+	if (s.compare(i, 4, "part") == 0) {
+		part = true;
+		i += 4;
+		sep();
+	}
+	if (i >= s.size() || s[i] < 'a' || s[i] > 'd')
+		return -1;
+	const int port = s[i++] - 'a';
+	sep();
+	// 後ろは空（Part の形だけ）か、1-16 の番号
+	if (i == s.size())
+		return part ? port : -1;
+	int n = 0, digits = 0;
+	while (i < s.size() && s[i] >= '0' && s[i] <= '9' && digits < 3) {
+		n = n * 10 + (s[i++] - '0');
+		digits++;
+	}
+	if (!digits || n < 1 || n > 16)
+		return -1;
+	if (i == s.size())
+		return port;
+	// 番号の後ろに音色名などが続く形（「A01-FrHorn 2」「B10 Shroud」）は、**2 桁の番号**と区切りが
+	// あるときだけ読む（「B3 Organ」のような楽器名と紛れないように）
+	if (digits == 2 && (s[i] == '-' || s[i] == ' ' || s[i] == '_' || s[i] == ':'))
+		return port;
+	return -1;
+}
+
 namespace {
+u32 be32(const u8 *p) { return (u32(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
+u16 be16(const u8 *p) { return u16((p[0] << 8) | p[1]); }
 
-uint16_t read_be16(const uint8_t* p) {
-  return uint16_t((uint16_t(p[0]) << 8) | uint16_t(p[1]));
+void append_utf8(std::string &out, u32 cp)
+{
+	if (cp < 0x80) {
+		out.push_back(char(cp));
+	} else if (cp < 0x800) {
+		out.push_back(char(0xc0 | (cp >> 6)));
+		out.push_back(char(0x80 | (cp & 0x3f)));
+	} else if (cp < 0x10000) {
+		out.push_back(char(0xe0 | (cp >> 12)));
+		out.push_back(char(0x80 | ((cp >> 6) & 0x3f)));
+		out.push_back(char(0x80 | (cp & 0x3f)));
+	} else {
+		out.push_back(char(0xf0 | (cp >> 18)));
+		out.push_back(char(0x80 | ((cp >> 12) & 0x3f)));
+		out.push_back(char(0x80 | ((cp >> 6) & 0x3f)));
+		out.push_back(char(0x80 | (cp & 0x3f)));
+	}
 }
 
-uint32_t read_be32(const uint8_t* p) {
-  return (uint32_t(p[0]) << 24) |
-         (uint32_t(p[1]) << 16) |
-         (uint32_t(p[2]) << 8)  |
-         uint32_t(p[3]);
+std::string cp1251_to_utf8(const std::string &raw)
+{
+	static const u16 table[128] = {
+		0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
+		0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+		0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+		0x0020, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+		0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7,
+		0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+		0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7,
+		0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+		0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
+		0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+		0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
+		0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+		0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
+		0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+		0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
+		0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F
+	};
+	std::string out;
+	out.reserve(raw.size() * 2);
+	for (unsigned char ch : raw) {
+		if (ch < 0x80) {
+			if (ch >= 0x20)
+				out.push_back(char(ch));
+		} else {
+			append_utf8(out, table[ch - 0x80]);
+		}
+	}
+	return out;
 }
 
-bool read_vlq(const uint8_t* data, size_t size, size_t& pos, uint32_t& out) {
-  out = 0;
-  for (int i = 0; i < 4; ++i) {
-    if (pos >= size) return false;
-    uint8_t b = data[pos++];
-    out = (out << 7) | uint32_t(b & 0x7Fu);
-    if ((b & 0x80u) == 0) return true;
-  }
-  return false;
+bool is_valid_shift_jis(const std::string &raw)
+{
+	bool has_mb = false;
+	for (size_t i = 0; i < raw.size();) {
+		const u8 c = u8(raw[i]);
+		if (c < 0x80) {
+			if (c < 0x20 && c != '\t')
+				return false;
+			i++;
+		} else if (c >= 0xa1 && c <= 0xdf) {
+			// Half-width katakana
+			has_mb = true;
+			i++;
+		} else if ((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xfc)) {
+			if (i + 1 >= raw.size())
+				return false;
+			const u8 c2 = u8(raw[i + 1]);
+			if (!((c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xfc)))
+				return false;
+			has_mb = true;
+			i += 2;
+		} else {
+			return false;
+		}
+	}
+	return has_mb;
 }
 
-bool is_valid_utf8(const std::string& s) {
-  size_t i = 0;
-  const size_t n = s.size();
-  while (i < n) {
-    uint8_t c = uint8_t(s[i]);
-    if (c < 0x80) {
-      ++i;
-    } else if ((c & 0xE0) == 0xC0) {
-      if (i + 1 >= n) return false;
-      uint8_t c1 = uint8_t(s[i + 1]);
-      if ((c1 & 0xC0) != 0x80 || c < 0xC2) return false;
-      i += 2;
-    } else if ((c & 0xF0) == 0xE0) {
-      if (i + 2 >= n) return false;
-      uint8_t c1 = uint8_t(s[i + 1]);
-      uint8_t c2 = uint8_t(s[i + 2]);
-      if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;
-      if (c == 0xE0 && c1 < 0xA0) return false;
-      if (c == 0xED && c1 >= 0xA0) return false;
-      i += 3;
-    } else if ((c & 0xF8) == 0xF0) {
-      if (i + 3 >= n) return false;
-      uint8_t c1 = uint8_t(s[i + 1]);
-      uint8_t c2 = uint8_t(s[i + 2]);
-      uint8_t c3 = uint8_t(s[i + 3]);
-      if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;
-      if (c == 0xF0 && c1 < 0x90) return false;
-      if (c > 0xF4 || (c == 0xF4 && c1 >= 0x90)) return false;
-      i += 4;
-    } else {
-      return false;
-    }
-  }
-  return true;
+bool looks_like_cp1251(const std::string &raw)
+{
+	int cyr = 0, bad = 0;
+	for (unsigned char c : raw) {
+		if (c >= 0xc0 || c == 0xa8 || c == 0xb8)
+			cyr++;
+		else if (c >= 0x80 && c < 0xc0)
+			bad++;
+	}
+	return cyr >= 2 && bad == 0;
 }
 
-void append_utf8_cp(std::string& out, uint32_t cp) {
-  if (cp < 0x80) {
-    out.push_back(char(cp));
-  } else if (cp < 0x800) {
-    out.push_back(char(0xC0 | (cp >> 6)));
-    out.push_back(char(0x80 | (cp & 0x3F)));
-  } else if (cp < 0x10000) {
-    out.push_back(char(0xE0 | (cp >> 12)));
-    out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
-    out.push_back(char(0x80 | (cp & 0x3F)));
-  } else {
-    out.push_back(char(0xF0 | (cp >> 18)));
-    out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
-    out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
-    out.push_back(char(0x80 | (cp & 0x3F)));
-  }
+// 曲名を UTF-8 に。UTF-8 として読めればそのまま。読めなければ Windows-1251（ロシア語）を試し、
+// ほかは空にする（画面は UTF-8 しか出せない。空ならファイル名を出す）
+std::string title_text(const std::string &raw)
+{
+	bool utf8 = true;
+	bool has_cjk = false;
+	for (size_t i = 0; i < raw.size() && utf8;) {
+		const u8 c = u8(raw[i]);
+		const int more = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
+		if (more < 0 || (more == 0 && c < 0x20) || i + size_t(more) + 1 > raw.size()) {
+			utf8 = false;
+			break;
+		}
+		for (int k = 1; k <= more; k++)
+			if ((u8(raw[i + size_t(k)]) & 0xc0) != 0x80)
+				utf8 = false;
+		if (more >= 2)
+			has_cjk = true;
+		i += size_t(more) + 1;
+	}
+	if (utf8)
+		return has_cjk ? std::string() : raw;
+	// If the string is valid Shift_JIS (Japanese), return empty so the UI shows the clean filename
+	// instead of missing-glyph boxes when Japanese fonts are not loaded.
+	if (is_valid_shift_jis(raw))
+		return std::string();
+	if (looks_like_cp1251(raw))
+		return cp1251_to_utf8(raw);
+	return std::string();
 }
 
-std::string cp1251_to_utf8(const std::string& s) {
-  static constexpr uint16_t kTable128[128] = {
-    0x0402,0x0403,0x201A,0x0453,0x201E,0x2026,0x2020,0x2021,0x20AC,0x2030,0x0409,0x2039,0x040A,0x040C,0x040B,0x040F,
-    0x0452,0x2018,0x2019,0x201C,0x201D,0x2022,0x2013,0x2014,0x0020,0x2122,0x0459,0x203A,0x045A,0x045C,0x045B,0x045F,
-    0x00A0,0x040E,0x045E,0x0408,0x00A4,0x0490,0x00A6,0x00A7,0x0401,0x00A9,0x0404,0x00AB,0x00AC,0x00AD,0x00AE,0x0407,
-    0x00B0,0x00B1,0x0406,0x0456,0x0491,0x00B5,0x00B6,0x00B7,0x0451,0x2116,0x0454,0x00BB,0x0458,0x0405,0x0455,0x0457,
-    0x0410,0x0411,0x0412,0x0413,0x0414,0x0415,0x0416,0x0417,0x0418,0x0419,0x041A,0x041B,0x041C,0x041D,0x041E,0x041F,
-    0x0420,0x0421,0x0422,0x0423,0x0424,0x0425,0x0426,0x0427,0x0428,0x0429,0x042A,0x042B,0x042C,0x042D,0x042E,0x042F,
-    0x0430,0x0431,0x0432,0x0433,0x0434,0x0435,0x0436,0x0437,0x0438,0x0439,0x043A,0x043B,0x043C,0x043D,0x043E,0x043F,
-    0x0440,0x0441,0x0442,0x0443,0x0444,0x0445,0x0446,0x0447,0x0448,0x0449,0x044A,0x044B,0x044C,0x044D,0x044E,0x044F
-  };
-  std::string out;
-  out.reserve(s.size() * 2);
-  for (unsigned char ch : s) {
-    if (ch < 0x80) {
-      out.push_back(char(ch));
-    } else {
-      append_utf8_cp(out, kTable128[ch - 0x80]);
-    }
-  }
-  return out;
+std::string detect_format(const std::vector<event> &events)
+{
+	bool has_xg = false;
+	bool has_gs = false;
+	bool has_gm2 = false;
+	bool has_gs_banks = false;
+	bool has_gm2_banks = false;
+	for (const event &e : events) {
+		const auto &b = e.bytes;
+		if (b.size() >= 6 && b[0] == 0xf0) {
+			// Universal Non-Real-Time SysEx: GM / GM2 System On (F0 7E 7F 09 01/03 F7)
+			if (b[1] == 0x7e && b[3] == 0x09) {
+				if (b[4] == 0x03)
+					has_gm2 = true;
+			}
+			// Roland GS SysEx (F0 41 dev 42 12 ...)
+			if (b[1] == 0x41 && b[3] == 0x42 && b[4] == 0x12) {
+				has_gs = true;
+			}
+			// Yamaha XG SysEx (F0 43 1n 4C ...)
+			if (b[1] == 0x43 && (b[2] & 0xf0) == 0x10 && b[3] == 0x4c) {
+				has_xg = true;
+			}
+		}
+		if ((b[0] & 0xf0) == 0xb0 && b.size() >= 3) {
+			const int ch = b[0] & 0x0f;
+			if (b[1] == 0x00) {
+				if ((ch != 9 && b[2] == 121) || (ch == 9 && b[2] == 120))
+					has_gm2_banks = true;
+				else if (ch != 9 && b[2] >= 1 && b[2] <= 63)
+					has_gs_banks = true;
+			}
+		}
+	}
+	if (has_xg)
+		return "XG";
+	if (has_gs || has_gs_banks)
+		return "GS";
+	if (has_gm2 || has_gm2_banks)
+		return "GM2";
+	return "GM";
 }
 
-std::string sanitize_title(const std::string& raw) {
-  std::string s = is_valid_utf8(raw) ? raw : cp1251_to_utf8(raw);
-  std::string cleaned;
-  cleaned.reserve(s.size());
-  for (unsigned char c : s) {
-    if (c < 0x20 || c == 0x7F) {
-      if (c == 0x09) cleaned.push_back(' ');
-      continue;
-    }
-    cleaned.push_back(char(c));
-  }
-  size_t b = 0;
-  while (b < cleaned.size() && cleaned[b] == ' ') ++b;
-  size_t e = cleaned.size();
-  while (e > b && cleaned[e - 1] == ' ') --e;
-  cleaned = cleaned.substr(b, e - b);
-  if (cleaned.empty()) return {};
+// Keep channel 10 (index 9) on standard XG drums (MSB 127, LSB 0) when a MIDI file
+// sends non-drum Bank Select or Part Mode = Normal without explicitly requesting
+// a melodic XG voice, and normalize unsupported GS bank MSB (1..63) on melodic channels
+// so instruments do not drop out into XG Silence banks mid-song.
+void normalize_xg_gs_banks(std::vector<event> &events)
+{
+	bool explicit_normal_ch10[256] = {};
+	bool has_xg_sysex[256] = {};
+	for (const event &e : events) {
+		const auto &b = e.bytes;
+		if (b.size() >= 6 && b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 && b[3] == 0x4c) {
+			// Ignore XG System On (00 00 7E) and All Parameter Reset (00 00 7F) when detecting GS files
+			const bool is_reset = (b.size() >= 8 && b[4] == 0x00 && b[5] == 0x00 && (b[6] == 0x7e || b[6] == 0x7f));
+			if (!is_reset)
+				has_xg_sysex[e.port] = true;
+			// XG Parameter Change: F0 43 1n 4C 08 09 07 mm F7 (Part 10 Mode)
+			if (b.size() >= 8 && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07) {
+				if (b[7] == 0x00 && e.time == 0.0)
+					explicit_normal_ch10[e.port] = true;
+			}
+		}
+	}
+	for (event &e : events) {
+		auto &b = e.bytes;
+		if (b.empty())
+			continue;
+		// Keep Part 10 in Drum1 mode if a mid-song SysEx tries to switch it to Normal
+		if (!explicit_normal_ch10[e.port] && b.size() >= 8 &&
+		    b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
+		    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
+			b[7] = 0x01; // Drum1
+			continue;
+		}
+		if ((b[0] & 0xf0) == 0xb0 && b.size() >= 3) {
+			const int ch = b[0] & 0x0f;
+			const u8 cc = b[1];
+			if (ch == 9 && !explicit_normal_ch10[e.port]) {
+				if (cc == 0x00 && b[2] != 0x7f && b[2] != 0x7e) {
+					b[2] = 0x7f; // Standard XG Drum MSB
+				} else if (cc == 0x20 && b[2] != 0x00) {
+					b[2] = 0x00; // Standard Drum LSB
+				}
+			} else if (ch != 9 && !has_xg_sysex[e.port]) {
+				// Normalize GS variation Bank Select MSB (1..63) to standard bank 0
+				if (cc == 0x00 && b[2] >= 1 && b[2] <= 63) {
+					b[2] = 0x00;
+				}
+			}
+		}
+	}
+}
+} // namespace
 
-  int readable = 0;
-  int total = 0;
-  for (size_t i = 0; i < cleaned.size(); ) {
-    unsigned char c = static_cast<unsigned char>(cleaned[i]);
-    if (c < 0x80) {
-      ++total;
-      if (std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c == '.' ||
-          c == '(' || c == ')' || c == '[' || c == ']' || c == '&' || c == '\'' || c == ',') {
-        ++readable;
-      }
-      ++i;
-    } else if ((c & 0xE0) == 0xC0 && i + 1 < cleaned.size()) {
-      uint32_t cp = ((uint32_t(c) & 0x1Fu) << 6) | (uint32_t(static_cast<unsigned char>(cleaned[i + 1])) & 0x3Fu);
-      ++total;
-      if ((cp >= 0x0400 && cp <= 0x04FF) || (cp >= 0x00C0 && cp <= 0x024F)) {
-        ++readable;
-      }
-      i += 2;
-    } else if ((c & 0xF0) == 0xE0 && i + 2 < cleaned.size()) {
-      ++total;
-      i += 3;
-    } else if ((c & 0xF8) == 0xF0 && i + 3 < cleaned.size()) {
-      ++total;
-      i += 4;
-    } else {
-      ++total;
-      ++i;
-    }
-  }
-  if (total > 0 && readable * 2 < total) return {};
-  return cleaned;
+void song_meta::bar_beat(double sec, int &bar, int &beat, double &bpm) const
+{
+	bar = beat = 1;
+	bpm = 120.0;
+	if (tempo.empty() || ppq <= 0)
+		return;
+	size_t k = 0;
+	while (k + 1 < tempo.size() && tempo[k + 1].time <= sec)
+		k++;
+	bpm = tempo[k].bpm;
+	const double tick = double(tempo[k].tick) + std::max(0.0, sec - tempo[k].time) * bpm / 60.0 * ppq;
+	// 拍子の区間ごとに小節を数える
+	double at = 0;
+	int num = 4, den = 4, bars = 0;
+	for (size_t i = 0; i <= sig.size(); i++) {
+		const double until = i < sig.size() ? std::min(double(sig[i].tick), tick) : tick;
+		const double per_beat = double(ppq) * 4.0 / den, per_bar = per_beat * num;
+		if (until > at) {
+			const double span = until - at;
+			if (i == sig.size() || double(sig[i].tick) > tick) {
+				const int whole = int(span / per_bar);
+				bar = bars + whole + 1;
+				beat = int((span - whole * per_bar) / per_beat) + 1;
+				return;
+			}
+			bars += int(std::ceil(span / per_bar - 1e-9));
+			at = until;
+		}
+		if (i < sig.size()) {
+			if (double(sig[i].tick) > tick)
+				break;
+			num = sig[i].num;
+			den = sig[i].den;
+			at = double(sig[i].tick);
+		}
+	}
+	bar = bars + 1;
 }
 
-std::string detect_format(const std::vector<event>& evs) {
-  bool has_xg = false;
-  bool has_gs = false;
-  bool has_gm2 = false;
-
-  for (const auto& e : evs) {
-    if (e.kind == event::kind_t::sysex && e.data.size() >= 5) {
-      const auto& d = e.data;
-      // XG System On: F0 43 1n 4C 00 00 7E 00 F7
-      if (d.size() >= 8 && d[0] == 0xF0 && d[1] == 0x43 && (d[2] & 0xF0) == 0x10 &&
-          d[3] == 0x4C && d[4] == 0x00 && d[5] == 0x00 && d[6] == 0x7E) {
-        has_xg = true;
-      }
-      // Roland GS Reset / DT1 model 0x42: F0 41 1n 42 12 ...
-      if (d.size() >= 6 && d[0] == 0xF0 && d[1] == 0x41 && d[3] == 0x42 && d[4] == 0x12) {
-        has_gs = true;
-      }
-      // Universal Non-RealTime GM / GM2 System On: F0 7E 7F 09 01/03 F7
-      if (d.size() >= 5 && d[0] == 0xF0 && d[1] == 0x7E && d[3] == 0x09) {
-        if (d[4] == 0x03) has_gm2 = true;
-      }
-    } else if (e.kind == event::kind_t::midi && e.data.size() >= 3) {
-      uint8_t st = e.data[0] & 0xF0u;
-      uint8_t ch = e.data[0] & 0x0Fu;
-      if (st == 0xB0u && e.data[1] == 0x00u) {
-        uint8_t msb = e.data[2];
-        if (ch != 9 && msb >= 1 && msb <= 63) {
-          has_gs = true;
-        }
-        if ((ch != 9 && msb == 121) || (ch == 9 && msb == 120)) {
-          has_gm2 = true;
-        }
-      }
-    }
-  }
-
-  if (has_xg) return "XG";
-  if (has_gs) return "GS";
-  if (has_gm2) return "GM2";
-  return "GM";
+std::vector<event> chase(const std::vector<event> &events, double at)
+{
+	std::vector<event> out;
+	// 最後の値だけ送るもの。口 × チャンネル × （CC 0-127、128 = チャンネルプレッシャー、129 = ピッチベンド）
+	struct last { bool set = false; u8 a = 0, b = 0; };
+	std::vector<last> state(size_t(256) * 16 * 130);
+	auto slot = [&](u8 port, int ch, int what) -> last & { return state[(size_t(port) * 16 + size_t(ch)) * 130 + size_t(what)]; };
+	std::vector<u8> ports;
+	for (const event &e : events) {
+		if (e.time >= at)
+			break;
+		if (e.bytes.empty())
+			continue;
+		const u8 st = e.bytes[0];
+		const int kind = st & 0xf0, ch = st & 0x0f;
+		if (std::find(ports.begin(), ports.end(), e.port) == ports.end())
+			ports.push_back(e.port);
+		if (st >= 0xf0 || kind == 0xc0) {                 // SysEx・プログラムチェンジ: 順番どおり
+			out.push_back({ 0.0, e.bytes, e.port });
+		} else if (kind == 0xb0 && e.bytes.size() >= 3) {
+			const u8 cc = e.bytes[1];
+			// バンクセレクト・データエントリー・RPN/NRPN は順番に意味がある
+			if (cc == 0 || cc == 32 || cc == 6 || cc == 38 || (cc >= 96 && cc <= 101))
+				out.push_back({ 0.0, e.bytes, e.port });
+			else if (cc < 120)                               // チャンネルモード（120-127）は送らない
+				slot(e.port, ch, cc) = { true, e.bytes[2], 0 };
+		} else if (kind == 0xd0 && e.bytes.size() >= 2) {
+			slot(e.port, ch, 128) = { true, e.bytes[1], 0 };
+		} else if (kind == 0xe0 && e.bytes.size() >= 3) {
+			slot(e.port, ch, 129) = { true, e.bytes[1], e.bytes[2] };
+		}
+	}
+	for (u8 port : ports)
+		for (int ch = 0; ch < 16; ch++)
+			for (int what = 0; what < 130; what++) {
+				const last &l = slot(port, ch, what);
+				if (!l.set)
+					continue;
+				if (what < 128)
+					out.push_back({ 0.0, { u8(0xb0 | ch), u8(what), l.a }, port });
+				else if (what == 128)
+					out.push_back({ 0.0, { u8(0xd0 | ch), l.a }, port });
+				else
+					out.push_back({ 0.0, { u8(0xe0 | ch), l.a, l.b }, port });
+			}
+	return out;
 }
 
-void normalize_xg_gs_banks(std::vector<event>& evs) {
-  bool has_xg_on = false;
-  for (const auto& e : evs) {
-    if (e.kind == event::kind_t::sysex && e.data.size() >= 8) {
-      const auto& d = e.data;
-      if (d[0] == 0xF0 && d[1] == 0x43 && (d[2] & 0xF0) == 0x10 &&
-          d[3] == 0x4C && d[4] == 0x00 && d[5] == 0x00 && d[6] == 0x7E) {
-        has_xg_on = true;
-        break;
-      }
-    }
-  }
+// SMF を (秒, バイト列) の並びに開く。format 0/1 の両方に対応する
+bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std::string &err, song_meta *meta)
+{
+	const u8 *d = data;
+	const size_t n = size;
 
-  for (auto& e : evs) {
-    if (e.kind != event::kind_t::midi || e.data.size() < 3) continue;
-    uint8_t st = e.data[0] & 0xF0u;
-    uint8_t ch = e.data[0] & 0x0Fu;
-    if (st == 0xB0u) {
-      uint8_t cc = e.data[1];
-      uint8_t val = e.data[2];
-      if (ch == 9) {
-        // Ensure Channel 10 stays in valid XG drum bank MSB (127)
-        if (cc == 0x00u && val != 127 && val != 126 && val != 120) {
-          e.data[2] = 127;
-        }
-      } else if (!has_xg_on) {
-        // Normalize GS variation banks (CC#0 = 1..63) to standard bank 0 so voices don't drop out
-        if (cc == 0x00u && val >= 1 && val <= 63) {
-          e.data[2] = 0;
-        }
-      }
-    }
-  }
+	if (n < 14 || std::memcmp(d, "MThd", 4)) {
+		err = CLI_T("No MThd. This does not look like a standard MIDI file", "MThd がない。標準 MIDI ファイルではないらしい"); return false;
+	}
+	const u16 ntrk = be16(&d[10]);
+	const u16 div  = be16(&d[12]);
+	if (div & 0x8000) { err = CLI_T("MIDI files in SMPTE time are not supported", "SMPTE 単位の MIDI には未対応"); return false; }
+
+	if (meta) {
+		*meta = song_meta{};
+		meta->ppq = div ? div : 480;
+	}
+	// まずは全トラックを (tick, バイト列) で集める
+	struct raw { u64 tick; std::vector<u8> bytes; bool tempo; u32 usec; u8 port; };
+	std::vector<raw> all;
+
+	size_t pos = 8 + be32(&d[4]);
+	for (u16 t = 0; t < ntrk && pos + 8 <= n; t++) {
+		if (std::memcmp(&d[pos], "MTrk", 4)) break;
+		const size_t len = be32(&d[pos + 4]);
+		size_t p = pos + 8;
+		const size_t end = std::min(p + len, n);
+		pos = p + len;
+
+		u64 tick = 0;
+		u8  running = 0;
+		// トラックごとの出し先。`FF 21 01 pp` で決まる。無ければ 0。
+		// 昔の `FF 04`（機器名）でポートを言う流儀もあるが、そちらは見ない。
+		// ポート指定・機器名が無いトラックは、トラック名（`FF 03`）で決める（issue #63）
+		u8  port = 0;
+		bool explicit_port = false;
+		while (p < end) {
+			u64 delta = 0;                       // 可変長
+			while (p < end) {
+				delta = (delta << 7) | (d[p] & 0x7f);
+				if (!(d[p++] & 0x80)) break;
+			}
+			tick += delta;
+			if (p >= end) break;
+
+			u8 status = d[p];
+			if (status < 0x80) status = running;  // ランニングステータス
+			else p++;
+
+			if (status == 0xff) {                 // メタイベント
+				const u8 type = d[p++];
+				u64 l = 0;
+				while (p < end) { l = (l << 7) | (d[p] & 0x7f); if (!(d[p++] & 0x80)) break; }
+				if (type == 0x51 && l == 3)
+					all.push_back({ tick, {}, true,
+					                (u32(d[p]) << 16) | (d[p+1] << 8) | d[p+2], 0 });
+				// 拍子（`FF 58 04 nn dd ..`。dd は 2 の何乗か）と曲名（最初のトラックの最初のトラック名）
+				if (meta && type == 0x58 && l >= 2 && p + 2 <= end && d[p] && d[p + 1] < 8)
+					meta->sig.push_back({ tick, int(d[p]), 1 << d[p + 1] });
+				if (meta && type == 0x03 && t == 0 && meta->title.empty() && l >= 1 && l <= 128) {
+					std::string name(d + p, d + std::min(p + size_t(l), end));
+					while (!name.empty() && (name.back() == ' ' || name.back() == 0))
+						name.pop_back();
+					if (!name.empty() && port_from_track_name(name) < 0)
+						meta->title = title_text(name);
+				}
+				if (type == 0x21 && l == 1) {
+					port = d[p];
+					explicit_port = true;
+				}
+				// **ヤマハのシーケンサー固有のポート指定**（`FF 7F 04 43 00 01 pp`。pp は 0 始まり）。
+				// ヤマハの MU128 などの 3〜4 口の曲がこれで口を言う（issue #63 の 05FINALE）
+				if (type == 0x7f && l == 4 && p + 4 <= end && d[p] == 0x43 && d[p + 1] == 0x00 && d[p + 2] == 0x01) {
+					port = d[p + 3];
+					explicit_port = true;
+				}
+				if (type == 0x03 && !explicit_port && l >= 1 && l <= 64) {
+					const int tp = port_from_track_name(std::string(d + p, d + std::min(p + size_t(l), end)));
+					if (tp >= 0)
+						port = u8(tp);
+				}
+				if (type == 0x09 && l >= 1 && l <= 32) {
+					// 機器名で口を言う流儀。「A」〜「D」か「Port 1」〜「Port 4」（大文字小文字は問わない）だけ見る
+					std::string name(d + p, d + std::min(p + size_t(l), end));
+					while (!name.empty() && (name.back() == ' ' || name.back() == 0)) name.pop_back();
+					for (char &c : name) c = char(std::tolower(u8(c)));
+					if (name.size() == 1 && name[0] >= 'a' && name[0] <= 'd') {
+						port = u8(name[0] - 'a');
+						explicit_port = true;
+					} else if (name.size() == 6 && name.compare(0, 5, "port ") == 0 && name[5] >= '1' && name[5] <= '4') {
+						port = u8(name[5] - '1');
+						explicit_port = true;
+					}
+				}
+				p += size_t(l);
+				continue;
+			}
+			if (status == 0xf0 || status == 0xf7) {   // システムエクスクルーシブ
+				u64 l = 0;
+				while (p < end) { l = (l << 7) | (d[p] & 0x7f); if (!(d[p++] & 0x80)) break; }
+				std::vector<u8> b;
+				if (status == 0xf0) b.push_back(0xf0);
+				b.insert(b.end(), d + p, d + std::min(p + size_t(l), end));
+				p += size_t(l);
+				all.push_back({ tick, std::move(b), false, 0, port });
+				continue;
+			}
+
+			running = status;
+			const int nb = ((status & 0xf0) == 0xc0 || (status & 0xf0) == 0xd0) ? 1 : 2;
+			std::vector<u8> b{ status };
+			for (int i = 0; i < nb && p < end; i++) b.push_back(d[p++]);
+			all.push_back({ tick, std::move(b), false, 0, port });
+		}
+	}
+
+	std::stable_sort(all.begin(), all.end(),
+	                 [](const raw &a, const raw &b) { return a.tick < b.tick; });
+
+	// テンポを追いながら秒に直す
+	double sec = 0.0, us_per_beat = 500000.0;   // 既定は 120 BPM
+	u64 last = 0;
+	if (meta)
+		meta->tempo.push_back({ 0.0, 0, 120.0 });
+	for (const raw &e : all) {
+		sec += double(e.tick - last) * us_per_beat / (div * 1e6);
+		last = e.tick;
+		if (e.tempo) {
+			us_per_beat = e.usec;
+			if (meta && e.usec) {
+				if (meta->tempo.back().tick == e.tick)
+					meta->tempo.back() = { sec, e.tick, 6e7 / double(e.usec) };
+				else
+					meta->tempo.push_back({ sec, e.tick, 6e7 / double(e.usec) });
+			}
+			continue;
+		}
+		out.push_back({ sec, e.bytes, e.port });
+	}
+	if (meta)
+		meta->format = detect_format(out);
+	normalize_xg_gs_banks(out);
+	return true;
 }
 
-struct raw_event {
-  uint64_t tick = 0;
-  uint32_t order = 0;
-  event ev;
-};
-
-bool parse_smf_bytes(const std::vector<uint8_t>& buf,
-                     uint16_t& out_format,
-                     uint16_t& out_division,
-                     std::vector<raw_event>& out_events,
-                     std::string& out_title,
-                     std::string& err) {
-  if (buf.size() < 14) {
-    err = "SMF file too small";
-    return false;
-  }
-  if (std::memcmp(buf.data(), "MThd", 4) != 0) {
-    err = "Missing MThd header";
-    return false;
-  }
-  uint32_t hdr_len = read_be32(buf.data() + 4);
-  if (hdr_len < 6 || 8 + size_t(hdr_len) > buf.size()) {
-    err = "Invalid MThd length";
-    return false;
-  }
-  out_format = read_be16(buf.data() + 8);
-  uint16_t ntrks = read_be16(buf.data() + 10);
-  out_division = read_be16(buf.data() + 12);
-  if (out_division == 0 || (out_division & 0x8000u) != 0) {
-    err = "SMPTE time division is not supported";
-    return false;
-  }
-
-  size_t pos = 8 + size_t(hdr_len);
-  uint32_t seq_order = 0;
-  std::string first_track_name;
-
-  for (uint16_t t = 0; t < ntrks; ++t) {
-    if (pos + 8 > buf.size()) break;
-    if (std::memcmp(buf.data() + pos, "MTrk", 4) != 0) {
-      err = "Expected MTrk chunk";
-      return false;
-    }
-    uint32_t trk_len = read_be32(buf.data() + pos + 4);
-    pos += 8;
-    if (pos + size_t(trk_len) > buf.size()) {
-      trk_len = uint32_t(buf.size() - pos);
-    }
-    const size_t trk_end = pos + size_t(trk_len);
-
-    uint64_t tick = 0;
-    uint8_t running_status = 0;
-
-    while (pos < trk_end) {
-      uint32_t delta = 0;
-      if (!read_vlq(buf.data(), trk_end, pos, delta)) break;
-      tick += uint64_t(delta);
-      if (pos >= trk_end) break;
-
-      uint8_t b = buf[pos];
-      if (b == 0xFFu) {
-        ++pos;
-        if (pos >= trk_end) break;
-        uint8_t meta_type = buf[pos++];
-        uint32_t mlen = 0;
-        if (!read_vlq(buf.data(), trk_end, pos, mlen)) break;
-        if (pos + size_t(mlen) > trk_end) break;
-
-        if (meta_type == 0x51u && mlen == 3) {
-          uint32_t us = (uint32_t(buf[pos]) << 16) |
-                        (uint32_t(buf[pos + 1]) << 8) |
-                        uint32_t(buf[pos + 2]);
-          raw_event re;
-          re.tick = tick;
-          re.order = seq_order++;
-          re.ev.kind = event::kind_t::tempo;
-          re.ev.tempo_us = us ? us : 500000u;
-          out_events.push_back(std::move(re));
-        } else if (meta_type == 0x03u && mlen > 0 && first_track_name.empty()) {
-          std::string raw(reinterpret_cast<const char*>(buf.data() + pos), size_t(mlen));
-          std::string clean = sanitize_title(raw);
-          if (!clean.empty()) first_track_name = std::move(clean);
-        } else if (meta_type == 0x2Fu) {
-          pos += size_t(mlen);
-          break;
-        }
-        pos += size_t(mlen);
-      } else if (b == 0xF0u || b == 0xF7u) {
-        uint8_t lead = buf[pos++];
-        uint32_t slen = 0;
-        if (!read_vlq(buf.data(), trk_end, pos, slen)) break;
-        if (pos + size_t(slen) > trk_end) break;
-
-        raw_event re;
-        re.tick = tick;
-        re.order = seq_order++;
-        re.ev.kind = event::kind_t::sysex;
-        if (lead == 0xF0u) re.ev.data.push_back(0xF0u);
-        re.ev.data.insert(re.ev.data.end(), buf.begin() + ptrdiff_t(pos), buf.begin() + ptrdiff_t(pos + slen));
-        out_events.push_back(std::move(re));
-        pos += size_t(slen);
-      } else {
-        uint8_t status = 0;
-        if (b & 0x80u) {
-          status = buf[pos++];
-          if (status < 0xF0u) running_status = status;
-        } else {
-          if (running_status == 0) {
-            ++pos;
-            continue;
-          }
-          status = running_status;
-        }
-
-        uint8_t hi = status & 0xF0u;
-        int data_bytes = 0;
-        if (hi == 0xC0u || hi == 0xD0u) data_bytes = 1;
-        else if (hi >= 0x80u && hi <= 0xE0u) data_bytes = 2;
-        else continue;
-
-        if (pos + size_t(data_bytes) > trk_end) break;
-        raw_event re;
-        re.tick = tick;
-        re.order = seq_order++;
-        re.ev.kind = event::kind_t::midi;
-        re.ev.data.push_back(status);
-        for (int i = 0; i < data_bytes; ++i) {
-          re.ev.data.push_back(buf[pos++]);
-        }
-        out_events.push_back(std::move(re));
-      }
-    }
-    pos = trk_end;
-  }
-
-  std::stable_sort(out_events.begin(), out_events.end(),
-                   [](const raw_event& a, const raw_event& b) {
-                     if (a.tick != b.tick) return a.tick < b.tick;
-                     return a.order < b.order;
-                   });
-
-  out_title = std::move(first_track_name);
-  return true;
+// ファイルから読んで load_from_memory に渡す（既存の呼び出し側用）
+bool load(const std::string &path, std::vector<event> &out, std::string &err, song_meta *meta)
+{
+#ifdef _WIN32
+	std::FILE *f = nullptr;
+	const int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+	if (n > 0) {
+		std::wstring w(size_t(n), L'\0');
+		MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), n);
+		f = _wfopen(w.c_str(), L"rb");
+	}
+	if (!f)
+#else
+	std::FILE *f = std::fopen(path.c_str(), "rb");
+	if (!f)
+#endif
+	{
+		err = CLI_T("Cannot open the MIDI file: ", "MIDI ファイルを開けない: ") + path;
+		return false;
+	}
+	std::fseek(f, 0, SEEK_END);
+	std::vector<u8> d(size_t(std::ftell(f)));
+	std::fseek(f, 0, SEEK_SET);
+	if (std::fread(d.data(), 1, d.size(), f) != d.size()) {
+		std::fclose(f); err = CLI_T("Cannot read the MIDI file", "MIDI ファイルを読めない"); return false;
+	}
+	std::fclose(f);
+	return load_from_memory(d.data(), d.size(), out, err, meta);
 }
 
-void assign_times(uint16_t division, std::vector<raw_event>& raws, std::vector<event>& out_evs, double& out_duration) {
-  out_evs.clear();
-  out_evs.reserve(raws.size());
 
-  uint64_t prev_tick = 0;
-  double cur_sec = 0.0;
-  uint32_t tempo_us = 500000u;
-
-  for (auto& r : raws) {
-    uint64_t dt = r.tick - prev_tick;
-    if (dt > 0) {
-      cur_sec += (double(dt) * double(tempo_us)) / (double(division) * 1000000.0);
-      prev_tick = r.tick;
-    }
-    r.ev.time_sec = cur_sec;
-    if (r.ev.kind == event::kind_t::tempo) {
-      tempo_us = r.ev.tempo_us ? r.ev.tempo_us : 500000u;
-    }
-    out_evs.push_back(std::move(r.ev));
-  }
-  out_duration = cur_sec;
-}
-
-bool read_file_bytes(const std::filesystem::path& path, std::vector<uint8_t>& out, std::string& err) {
-  std::ifstream ifs(path, std::ios::binary);
-  if (!ifs) {
-    err = "Cannot open file";
-    return false;
-  }
-  ifs.seekg(0, std::ios::end);
-  std::streamoff sz = ifs.tellg();
-  if (sz <= 0) {
-    err = "Empty file";
-    return false;
-  }
-  ifs.seekg(0, std::ios::beg);
-  out.resize(size_t(sz));
-  ifs.read(reinterpret_cast<char*>(out.data()), sz);
-  if (!ifs) {
-    err = "Failed to read file";
-    return false;
-  }
-  return true;
-}
-
-}  // namespace
-
-bool load_file(const std::filesystem::path& path, song& out, std::string& err) {
-  std::vector<uint8_t> buf;
-  if (!read_file_bytes(path, buf, err)) return false;
-
-  uint16_t fmt = 0;
-  uint16_t div = 480;
-  std::vector<raw_event> raws;
-  std::string title;
-  if (!parse_smf_bytes(buf, fmt, div, raws, title, err)) return false;
-
-  out = song{};
-  out.format = fmt;
-  out.division = div;
-  out.title = std::move(title);
-  assign_times(div, raws, out.events, out.duration_sec);
-  out.std_format = detect_format(out.events);
-  normalize_xg_gs_banks(out.events);
-  return true;
-}
-
-bool probe_meta(const std::filesystem::path& path, song_meta& out, std::string& err) {
-  std::vector<uint8_t> buf;
-  if (!read_file_bytes(path, buf, err)) return false;
-
-  uint16_t fmt = 0;
-  uint16_t div = 480;
-  std::vector<raw_event> raws;
-  std::string title;
-  if (!parse_smf_bytes(buf, fmt, div, raws, title, err)) return false;
-
-  std::vector<event> evs;
-  double dur = 0.0;
-  assign_times(div, raws, evs, dur);
-
-  out = song_meta{};
-  out.title = std::move(title);
-  out.duration_sec = dur;
-  out.format = detect_format(evs);
-  return true;
-}
-
-}  // namespace smf
+} // namespace smf
