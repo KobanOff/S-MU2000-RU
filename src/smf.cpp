@@ -3,72 +3,97 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iostream>
-#include <iterator>
-#include <unordered_map>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace smf {
 namespace {
 
-bool is_valid_utf8(const std::string& s) {
+uint16_t read_be16(const uint8_t* p) {
+    return (uint16_t(p[0]) << 8) | uint16_t(p[1]);
+}
+
+uint32_t read_be32(const uint8_t* p) {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) |
+           (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+}
+
+bool read_vlq(const uint8_t* data, size_t size, size_t& pos, uint32_t& out) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (pos >= size) return false;
+        uint8_t b = data[pos++];
+        v = (v << 7) | (b & 0x7Fu);
+        if ((b & 0x80u) == 0) {
+            out = v;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_valid_utf8(std::string_view s) {
     size_t i = 0;
-    const size_t n = s.size();
-    while (i < n) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
+    while (i < s.size()) {
+        uint8_t c = uint8_t(s[i]);
         if (c < 0x80) {
-            i++;
-        } else if ((c & 0xE0) == 0xC0) {
-            if (i + 1 >= n) return false;
-            unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
-            if ((c1 & 0xC0) != 0x80 || c < 0xC2) return false;
-            i += 2;
+            ++i;
+            continue;
+        }
+        size_t len = 0;
+        uint32_t cp = 0;
+        if ((c & 0xE0) == 0xC0) {
+            len = 2;
+            cp = c & 0x1F;
+            if (cp < 2) return false;
         } else if ((c & 0xF0) == 0xE0) {
-            if (i + 2 >= n) return false;
-            unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
-            unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
-            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;
-            if (c == 0xE0 && c1 < 0xA0) return false;
-            if (c == 0xED && c1 >= 0xA0) return false;
-            i += 3;
+            len = 3;
+            cp = c & 0x0F;
         } else if ((c & 0xF8) == 0xF0) {
-            if (i + 3 >= n) return false;
-            unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
-            unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
-            unsigned char c3 = static_cast<unsigned char>(s[i + 3]);
-            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;
-            if (c == 0xF0 && c1 < 0x90) return false;
-            if (c == 0xF4 && c1 > 0x8F) return false;
-            i += 4;
+            len = 4;
+            cp = c & 0x07;
         } else {
             return false;
         }
+        if (i + len > s.size()) return false;
+        for (size_t j = 1; j < len; ++j) {
+            uint8_t cc = uint8_t(s[i + j]);
+            if ((cc & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (len == 3 && cp < 0x800) return false;
+        if (len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) return false;
+        if (cp >= 0xD800 && cp <= 0xDFFF) return false;
+        i += len;
     }
     return true;
 }
 
 void append_utf8(std::string& out, uint32_t cp) {
     if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
+        out.push_back(char(cp));
     } else if (cp < 0x800) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        out.push_back(char(0xC0 | (cp >> 6)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
     } else if (cp < 0x10000) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        out.push_back(char(0xE0 | (cp >> 12)));
+        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
     } else {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        out.push_back(char(0xF0 | (cp >> 18)));
+        out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
     }
 }
 
-std::string cp1251_to_utf8(const std::string& s) {
-    static const uint16_t table[128] = {
+std::string cp1251_to_utf8(std::string_view s) {
+    static constexpr uint16_t kTable[128] = {
         0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
         0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
         0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
@@ -90,362 +115,349 @@ std::string cp1251_to_utf8(const std::string& s) {
     out.reserve(s.size() * 2);
     for (unsigned char c : s) {
         if (c < 0x80) {
-            out.push_back(static_cast<char>(c));
+            out.push_back(char(c));
         } else {
-            append_utf8(out, table[c - 0x80]);
+            append_utf8(out, kTable[c - 0x80]);
         }
     }
     return out;
 }
 
-std::string sanitize_title(const std::string& raw) {
-    std::string trimmed;
-    for (unsigned char c : raw) {
-        if (c == 0) break;
-        if (c < 0x20 && c != '\t') continue;
-        trimmed.push_back(static_cast<char>(c));
-    }
-    while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t')) trimmed.erase(trimmed.begin());
-    while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t')) trimmed.pop_back();
-    if (trimmed.empty()) return "";
+std::string sanitize_title(std::string_view raw) {
+    while (!raw.empty() && (uint8_t(raw.back()) <= 0x20)) raw.remove_suffix(1);
+    while (!raw.empty() && (uint8_t(raw.front()) <= 0x20)) raw.remove_prefix(1);
+    if (raw.empty()) return {};
 
-    bool has_high = false;
-    for (unsigned char c : trimmed) {
-        if (c >= 0x80) {
-            has_high = true;
-            break;
+    std::string utf8 = is_valid_utf8(raw) ? std::string(raw) : cp1251_to_utf8(raw);
+
+    std::string cleaned;
+    cleaned.reserve(utf8.size());
+    size_t printable = 0;
+    size_t i = 0;
+    while (i < utf8.size()) {
+        uint8_t c = uint8_t(utf8[i]);
+        if (c < 0x20) {
+            if (c == 0x09) cleaned.push_back(' ');
+            ++i;
+            continue;
         }
-    }
-
-    std::string utf8 = (!has_high || is_valid_utf8(trimmed)) ? trimmed : cp1251_to_utf8(trimmed);
-    if (!is_valid_utf8(utf8)) return "";
-
-    size_t good_chars = 0;
-    size_t total_chars = 0;
-    for (size_t i = 0; i < utf8.size();) {
-        unsigned char c = static_cast<unsigned char>(utf8[i]);
-        uint32_t cp = 0;
-        size_t len = 1;
+        if (c == 0x7F) {
+            ++i;
+            continue;
+        }
         if (c < 0x80) {
-            cp = c;
-            len = 1;
-        } else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
-            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(utf8[i + 1]) & 0x3F);
-            len = 2;
-        } else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
-            cp = ((c & 0x0F) << 12) |
-                 ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 6) |
-                 (static_cast<unsigned char>(utf8[i + 2]) & 0x3F);
-            len = 3;
-        } else if ((c & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
-            cp = ((c & 0x07) << 18) |
-                 ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 12) |
-                 ((static_cast<unsigned char>(utf8[i + 2]) & 0x3F) << 6) |
-                 (static_cast<unsigned char>(utf8[i + 3]) & 0x3F);
-            len = 4;
+            cleaned.push_back(char(c));
+            if (c > 0x20) ++printable;
+            ++i;
+            continue;
         }
+        size_t len = 0;
+        uint32_t cp = 0;
+        if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+        else { ++i; continue; }
+
+        if (i + len > utf8.size()) break;
+        for (size_t j = 1; j < len; ++j) {
+            cp = (cp << 6) | (uint8_t(utf8[i + j]) & 0x3F);
+        }
+        if (cp == 0xFFFD) {
+            i += len;
+            continue;
+        }
+        cleaned.append(utf8, i, len);
+        ++printable;
         i += len;
-        total_chars++;
-        if (cp == 0xFFFD) return "";
-        if ((cp >= 0x20 && cp <= 0x7E) ||
-            (cp >= 0x0400 && cp <= 0x04FF) ||
-            (cp >= 0x3040 && cp <= 0x30FF) ||
-            (cp >= 0x4E00 && cp <= 0x9FFF) ||
-            (cp >= 0x00A0 && cp <= 0x024F)) {
-            good_chars++;
-        }
     }
-    if (total_chars == 0 || good_chars * 2 < total_chars) return "";
-    return utf8;
+
+    while (!cleaned.empty() && cleaned.back() == ' ') cleaned.pop_back();
+    while (!cleaned.empty() && cleaned.front() == ' ') cleaned.erase(cleaned.begin());
+    if (printable == 0) return {};
+    return cleaned;
 }
 
-uint32_t read_be32(const uint8_t* p) {
-    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
-}
-
-uint16_t read_be16(const uint8_t* p) {
-    return (uint16_t(p[0]) << 8) | uint16_t(p[1]);
-}
-
-uint32_t read_vlq(const uint8_t* p, size_t end, size_t& pos) {
-    uint32_t v = 0;
-    for (int i = 0; i < 4 && pos < end; i++) {
-        uint8_t b = p[pos++];
-        v = (v << 7) | (b & 0x7F);
-        if ((b & 0x80) == 0) break;
-    }
-    return v;
-}
-
-std::string detect_format(const std::vector<midi_event>& evs) {
+std::string detect_format(const std::vector<event>& evs) {
     bool has_xg = false;
     bool has_gs = false;
     bool has_gm2 = false;
+    bool has_gs_banks = false;
+    bool has_gm2_banks = false;
+
     for (const auto& e : evs) {
         if (e.bytes.empty()) continue;
-        if (e.bytes[0] == 0xF0) {
-            // XG System On: F0 43 1n 4C 00 00 7E 00 F7
-            if (e.bytes.size() >= 8 && e.bytes[1] == 0x43 && (e.bytes[2] & 0xF0) == 0x10 &&
-                e.bytes[3] == 0x4C && e.bytes[4] == 0x00 && e.bytes[5] == 0x00 && e.bytes[6] == 0x7E) {
+        uint8_t st = e.bytes[0];
+        if (st == 0xF0) {
+            // XG System On / XG SysEx: F0 43 1n 4C ...
+            if (e.bytes.size() >= 4 && e.bytes[1] == 0x43 && e.bytes[3] == 0x4C) {
                 has_xg = true;
             }
-            // Roland GS Reset: F0 41 1n 42 12 40 00 7F 00 41 F7
-            if (e.bytes.size() >= 9 && e.bytes[1] == 0x41 && (e.bytes[2] & 0xF0) == 0x10 &&
-                e.bytes[3] == 0x42 && e.bytes[4] == 0x12 && e.bytes[5] == 0x40 && e.bytes[6] == 0x00 && e.bytes[7] == 0x7F) {
+            // GS Reset / GS SysEx: F0 41 1n 42 12 ...
+            if (e.bytes.size() >= 5 && e.bytes[1] == 0x41 && e.bytes[3] == 0x42 && e.bytes[4] == 0x12) {
                 has_gs = true;
             }
-            // GM2 System On: F0 7E 7F 09 03 F7
-            if (e.bytes.size() >= 6 && e.bytes[1] == 0x7E && e.bytes[2] == 0x7F &&
-                e.bytes[3] == 0x09 && e.bytes[4] == 0x03) {
-                has_gm2 = true;
+            // Universal Non-Real Time System On: F0 7E 7F 09 xx F7
+            if (e.bytes.size() >= 5 && e.bytes[1] == 0x7E && e.bytes[3] == 0x09) {
+                if (e.bytes[4] == 0x03) has_gm2 = true;
             }
-        } else if ((e.bytes[0] & 0xF0) == 0xB0 && e.bytes.size() >= 3 && e.bytes[1] == 0x00) {
-            uint8_t ch = e.bytes[0] & 0x0F;
-            uint8_t msb = e.bytes[2];
-            if (msb == 121 || (ch == 9 && msb == 120)) {
-                has_gm2 = true;
-            } else if (msb >= 1 && msb <= 63) {
-                has_gs = true;
+        } else if ((st & 0xF0) == 0xB0 && e.bytes.size() >= 3) {
+            uint8_t cc = e.bytes[1];
+            uint8_t val = e.bytes[2];
+            if (cc == 0x00) {
+                if (val == 121 || val == 120) {
+                    has_gm2_banks = true;
+                } else if (val >= 1 && val <= 63) {
+                    has_gs_banks = true;
+                }
             }
         }
     }
+
     if (has_xg) return "XG";
     if (has_gs) return "GS";
     if (has_gm2) return "GM2";
+    if (has_gs_banks) return "GS";
+    if (has_gm2_banks) return "GM2";
     return "GM";
 }
 
-void normalize_xg_gs_banks(std::vector<midi_event>& evs) {
+void normalize_xg_gs_banks(std::vector<event>& evs) {
     bool is_xg = false;
-    bool is_gm2 = false;
     for (const auto& e : evs) {
-        if (e.bytes.size() >= 8 && e.bytes[0] == 0xF0 && e.bytes[1] == 0x43 &&
-            (e.bytes[2] & 0xF0) == 0x10 && e.bytes[3] == 0x4C &&
-            e.bytes[4] == 0x00 && e.bytes[5] == 0x00 && e.bytes[6] == 0x7E) {
+        if (e.bytes.size() >= 4 && e.bytes[0] == 0xF0 && e.bytes[1] == 0x43 && e.bytes[3] == 0x4C) {
             is_xg = true;
             break;
         }
-        if (e.bytes.size() >= 6 && e.bytes[0] == 0xF0 && e.bytes[1] == 0x7E &&
-            e.bytes[2] == 0x7F && e.bytes[3] == 0x09 && e.bytes[4] == 0x03) {
-            is_gm2 = true;
-        }
     }
-    if (is_xg || is_gm2) return;
 
     std::array<uint8_t, 16> last_msb{};
     for (auto& e : evs) {
         if (e.bytes.size() < 3) continue;
-        uint8_t status = e.bytes[0];
-        if ((status & 0xF0) != 0xB0) continue;
-        uint8_t ch = status & 0x0F;
+        uint8_t st = e.bytes[0];
+        if ((st & 0xF0) != 0xB0) continue;
+        uint8_t ch = st & 0x0F;
         uint8_t cc = e.bytes[1];
         uint8_t val = e.bytes[2];
-        if (cc == 0) {
+
+        if (cc == 0x00) {
             last_msb[ch] = val;
             if (ch == 9) {
-                if (val != 127 && val != 126 && val != 120) {
+                if (val != 127 && val != 126) {
                     e.bytes[2] = 127;
                 }
-            } else if (val >= 1 && val <= 63) {
-                // GS variation bank MSB -> MU2000 XG bank 0 + LSB = variation
+            } else if (!is_xg && val >= 1 && val <= 63) {
+                // GS variation bank MSB -> standard XG/GM bank 0 so voices don't drop out
                 e.bytes[2] = 0;
             }
-        } else if (cc == 32) {
+        } else if (cc == 0x20) {
             if (ch == 9) {
                 e.bytes[2] = 0;
-            } else if (last_msb[ch] >= 1 && last_msb[ch] <= 63 && val == 0) {
-                e.bytes[2] = last_msb[ch];
+            } else if (!is_xg && last_msb[ch] >= 1 && last_msb[ch] <= 63) {
+                e.bytes[2] = 0;
             }
         }
     }
 }
 
-}  // namespace
+struct raw_event {
+    uint64_t tick = 0;
+    size_t order = 0;
+    std::vector<uint8_t> bytes;
+    uint32_t tempo = 0;
+};
 
-song_data load(const std::string& path) {
-    song_data out;
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs) {
-        out.error = "Cannot open file";
-        return out;
+} // namespace
+
+bool load_file(const std::filesystem::path& path, song& out, std::string* err) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        if (err) *err = "failed to open file";
+        return false;
     }
-    std::vector<uint8_t> buf((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-    if (buf.size() < 14 || std::memcmp(buf.data(), "MThd", 4) != 0) {
-        out.error = "Invalid MIDI header";
-        return out;
+    f.seekg(0, std::ios::end);
+    std::streamoff len = f.tellg();
+    if (len < 14) {
+        if (err) *err = "file too small";
+        return false;
+    }
+    f.seekg(0, std::ios::beg);
+    std::vector<uint8_t> data(size_t(len), 0);
+    if (!f.read(reinterpret_cast<char*>(data.data()), len)) {
+        if (err) *err = "read failed";
+        return false;
     }
 
-    uint32_t hdr_len = read_be32(buf.data() + 4);
-    if (hdr_len < 6 || 8 + hdr_len > buf.size()) {
-        out.error = "Truncated MIDI header";
-        return out;
+    size_t pos = 0;
+    // Allow RIFF RMID wrapper
+    if (data.size() >= 20 && std::memcmp(data.data(), "RIFF", 4) == 0 &&
+        std::memcmp(data.data() + 8, "RMID", 4) == 0) {
+        pos = 12;
+        bool found_data = false;
+        while (pos + 8 <= data.size()) {
+            uint32_t csize = read_be32(data.data() + pos + 4);
+            // RIFF chunk size is little-endian
+            csize = uint32_t(data[pos + 4]) | (uint32_t(data[pos + 5]) << 8) |
+                    (uint32_t(data[pos + 6]) << 16) | (uint32_t(data[pos + 7]) << 24);
+            if (std::memcmp(data.data() + pos, "data", 4) == 0) {
+                pos += 8;
+                found_data = true;
+                break;
+            }
+            pos += 8 + size_t(csize) + (csize & 1u);
+        }
+        if (!found_data) {
+            if (err) *err = "RMID data chunk not found";
+            return false;
+        }
     }
 
-    uint16_t format = read_be16(buf.data() + 8);
-    uint16_t num_tracks = read_be16(buf.data() + 10);
-    uint16_t division = read_be16(buf.data() + 12);
-    if (division & 0x8000) {
-        out.error = "SMPTE timecode division not supported";
-        return out;
+    if (pos + 14 > data.size() || std::memcmp(data.data() + pos, "MThd", 4) != 0) {
+        if (err) *err = "missing MThd header";
+        return false;
     }
-    out.tpqn = division > 0 ? division : 480;
+    uint32_t hdr_len = read_be32(data.data() + pos + 4);
+    if (hdr_len < 6 || pos + 8 + hdr_len > data.size()) {
+        if (err) *err = "invalid MThd length";
+        return false;
+    }
+    uint16_t format = read_be16(data.data() + pos + 8);
+    uint16_t num_tracks = read_be16(data.data() + pos + 10);
+    uint16_t division = read_be16(data.data() + pos + 12);
+    if ((division & 0x8000u) != 0 || division == 0) {
+        if (err) *err = "unsupported SMPTE time division";
+        return false;
+    }
     (void)format;
-    (void)num_tracks;
+    pos += 8 + hdr_len;
 
-    size_t pos = 8 + hdr_len;
-    uint32_t seq = 0;
+    std::vector<raw_event> raw;
+    std::string title;
+    size_t seq = 0;
 
-    while (pos + 8 <= buf.size()) {
-        if (std::memcmp(buf.data() + pos, "MTrk", 4) != 0) {
-            uint32_t skip = read_be32(buf.data() + pos + 4);
+    for (uint16_t trk = 0; trk < num_tracks && pos + 8 <= data.size(); ++trk) {
+        if (std::memcmp(data.data() + pos, "MTrk", 4) != 0) {
+            uint32_t skip = read_be32(data.data() + pos + 4);
+            if (pos + 8 + size_t(skip) > data.size()) break;
             pos += 8 + size_t(skip);
             continue;
         }
-        uint32_t trk_len = read_be32(buf.data() + pos + 4);
-        pos += 8;
-        size_t trk_end = std::min(buf.size(), pos + size_t(trk_len));
+        uint32_t trk_len = read_be32(data.data() + pos + 4);
+        size_t trk_start = pos + 8;
+        size_t trk_end = std::min(data.size(), trk_start + size_t(trk_len));
+        pos = trk_end;
 
+        size_t p = trk_start;
         uint64_t tick = 0;
-        uint8_t running_status = 0;
-
-        while (pos < trk_end) {
-            uint32_t delta = read_vlq(buf.data(), trk_end, pos);
+        uint8_t running = 0;
+        while (p < trk_end) {
+            uint32_t delta = 0;
+            if (!read_vlq(data.data(), trk_end, p, delta)) break;
             tick += delta;
-            if (pos >= trk_end) break;
+            if (p >= trk_end) break;
 
-            uint8_t b = buf[pos];
-            if (b == 0xFF) {
-                pos++;
-                if (pos >= trk_end) break;
-                uint8_t meta_type = buf[pos++];
-                uint32_t len = read_vlq(buf.data(), trk_end, pos);
-                if (pos + len > trk_end) break;
-
-                if (meta_type == 0x51 && len == 3) {
-                    uint32_t us = (uint32_t(buf[pos]) << 16) | (uint32_t(buf[pos + 1]) << 8) | uint32_t(buf[pos + 2]);
-                    if (us > 0) {
-                        out.tempos.push_back({tick, us});
-                    }
-                } else if (meta_type == 0x58 && len >= 2) {
-                    uint8_t num = buf[pos];
-                    uint8_t den = uint8_t(1u << buf[pos + 1]);
-                    if (num > 0 && den > 0) {
-                        out.time_sigs.push_back({tick, num, den});
-                    }
-                } else if (meta_type == 0x03 && len > 0) {
-                    std::string raw(reinterpret_cast<const char*>(buf.data() + pos), len);
-                    std::string clean = sanitize_title(raw);
-                    if (!clean.empty()) {
-                        out.track_names.push_back(clean);
-                        if (out.title.empty()) {
-                            out.title = clean;
-                        }
-                    }
-                }
-                pos += len;
-                if (meta_type == 0x2F) break;
-            } else if (b == 0xF0 || b == 0xF7) {
-                pos++;
-                uint32_t len = read_vlq(buf.data(), trk_end, pos);
-                if (pos + len > trk_end) break;
-                midi_event ev;
-                ev.tick = tick;
-                ev.seq = seq++;
-                ev.bytes.reserve(len + 1);
-                ev.bytes.push_back(0xF0);
-                ev.bytes.insert(ev.bytes.end(), buf.begin() + pos, buf.begin() + pos + len);
-                if (ev.bytes.back() != 0xF7) {
-                    ev.bytes.push_back(0xF7);
-                }
-                out.events.push_back(std::move(ev));
-                pos += len;
+            uint8_t status = data[p];
+            if (status < 0x80) {
+                if (running == 0) break;
+                status = running;
             } else {
-                uint8_t status = 0;
-                if (b & 0x80) {
-                    status = b;
-                    running_status = status;
-                    pos++;
+                ++p;
+                if (status < 0xF0) running = status;
+            }
+
+            if (status == 0xFF) {
+                if (p >= trk_end) break;
+                uint8_t meta_type = data[p++];
+                uint32_t mlen = 0;
+                if (!read_vlq(data.data(), trk_end, p, mlen)) break;
+                if (p + mlen > trk_end) break;
+                if (meta_type == 0x51 && mlen == 3) {
+                    uint32_t us = (uint32_t(data[p]) << 16) |
+                                  (uint32_t(data[p + 1]) << 8) |
+                                  uint32_t(data[p + 2]);
+                    if (us > 0) {
+                        raw.push_back(raw_event{tick, seq++, {}, us});
+                    }
+                } else if (meta_type == 0x03 && title.empty() && mlen > 0) {
+                    std::string candidate = sanitize_title(
+                        std::string_view(reinterpret_cast<const char*>(data.data() + p), mlen));
+                    if (!candidate.empty()) {
+                        title = std::move(candidate);
+                    }
+                }
+                p += mlen;
+                if (meta_type == 0x2F) break;
+            } else if (status == 0xF0 || status == 0xF7) {
+                uint32_t slen = 0;
+                if (!read_vlq(data.data(), trk_end, p, slen)) break;
+                if (p + slen > trk_end) break;
+                std::vector<uint8_t> msg;
+                if (status == 0xF0) {
+                    msg.reserve(size_t(slen) + 1);
+                    msg.push_back(0xF0);
+                    msg.insert(msg.end(), data.data() + p, data.data() + p + slen);
                 } else {
-                    status = running_status;
+                    msg.assign(data.data() + p, data.data() + p + slen);
                 }
-                if ((status & 0x80) == 0) break;
-
+                if (!msg.empty()) {
+                    raw.push_back(raw_event{tick, seq++, std::move(msg), 0});
+                }
+                p += slen;
+            } else {
                 uint8_t hi = status & 0xF0;
-                int data_bytes = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
-                if (pos + size_t(data_bytes) > trk_end) break;
-
-                midi_event ev;
-                ev.tick = tick;
-                ev.seq = seq++;
-                ev.bytes.push_back(status);
-                for (int i = 0; i < data_bytes; i++) {
-                    ev.bytes.push_back(buf[pos++]);
-                }
-                out.events.push_back(std::move(ev));
+                size_t dlen = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
+                if (p + dlen > trk_end) break;
+                std::vector<uint8_t> msg;
+                msg.reserve(1 + dlen);
+                msg.push_back(status);
+                for (size_t i = 0; i < dlen; ++i) msg.push_back(data[p + i]);
+                raw.push_back(raw_event{tick, seq++, std::move(msg), 0});
+                p += dlen;
             }
         }
-        pos = trk_end;
     }
 
-    std::stable_sort(out.events.begin(), out.events.end(), [](const midi_event& a, const midi_event& b) {
+    std::stable_sort(raw.begin(), raw.end(), [](const raw_event& a, const raw_event& b) {
         if (a.tick != b.tick) return a.tick < b.tick;
-        return a.seq < b.seq;
+        return a.order < b.order;
     });
 
-    out.format = detect_format(out.events);
-    normalize_xg_gs_banks(out.events);
+    song result;
+    result.meta.title = std::move(title);
+    result.meta.ppqn = division;
 
-    if (out.tempos.empty()) {
-        out.tempos.push_back({0, 500000});
-    } else {
-        std::stable_sort(out.tempos.begin(), out.tempos.end(), [](const tempo_point& a, const tempo_point& b) {
-            return a.tick < b.tick;
-        });
-        if (out.tempos.front().tick > 0) {
-            out.tempos.insert(out.tempos.begin(), {0, 500000});
+    double cur_sec = 0.0;
+    uint64_t last_tick = 0;
+    uint32_t tempo_us = 500000; // 120 BPM default
+
+    for (auto& r : raw) {
+        if (r.tick > last_tick) {
+            uint64_t dt = r.tick - last_tick;
+            cur_sec += (double(dt) * double(tempo_us)) / (double(division) * 1000000.0);
+            last_tick = r.tick;
+        }
+        if (r.tempo > 0) {
+            tempo_us = r.tempo;
+        } else if (!r.bytes.empty()) {
+            event ev;
+            ev.time_sec = cur_sec;
+            ev.bytes = std::move(r.bytes);
+            result.events.push_back(std::move(ev));
         }
     }
 
-    if (out.time_sigs.empty()) {
-        out.time_sigs.push_back({0, 4, 4});
-    } else {
-        std::stable_sort(out.time_sigs.begin(), out.time_sigs.end(), [](const time_sig_point& a, const time_sig_point& b) {
-            return a.tick < b.tick;
-        });
-        if (out.time_sigs.front().tick > 0) {
-            out.time_sigs.insert(out.time_sigs.begin(), {0, 4, 4});
-        }
-    }
+    result.meta.duration_sec = cur_sec;
+    result.meta.format = detect_format(result.events);
+    normalize_xg_gs_banks(result.events);
 
-    uint64_t max_tick = 0;
-    for (const auto& e : out.events) {
-        if (e.tick > max_tick) max_tick = e.tick;
-    }
-    out.total_ticks = max_tick;
-
-    double sec = 0.0;
-    for (size_t i = 0; i < out.tempos.size(); i++) {
-        uint64_t t0 = out.tempos[i].tick;
-        uint64_t t1 = (i + 1 < out.tempos.size()) ? std::min(max_tick, out.tempos[i + 1].tick) : max_tick;
-        if (t1 > t0) {
-            double dt = double(t1 - t0) / double(out.tpqn);
-            sec += dt * (double(out.tempos[i].us_per_quarter) / 1000000.0);
-        }
-    }
-    out.total_seconds = sec;
-    out.ok = true;
-    return out;
+    out = std::move(result);
+    return true;
 }
 
-song_meta probe(const std::string& path) {
-    song_meta meta;
-    song_data d = load(path);
-    meta.ok = d.ok;
-    meta.title = d.title;
-    meta.format = d.format.empty() ? "GM" : d.format;
-    meta.total_seconds = d.total_seconds;
-    meta.error = d.error;
-    return meta;
+bool probe_meta(const std::filesystem::path& path, song_meta& out, std::string* err) {
+    song s;
+    if (!load_file(path, s, err)) return false;
+    out = std::move(s.meta);
+    return true;
 }
 
-}  // namespace smf
+} // namespace smf
