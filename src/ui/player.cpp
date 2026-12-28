@@ -179,7 +179,7 @@ static player::entry make_entry(const std::string &path, const std::string &name
 	e.path = path;
 	e.name = name;
 	e.title = normalize_title(title);
-	e.format = format.empty() ? std::string("SMF") : format;
+	e.format = format.empty() ? std::string("GM") : format;
 	e.length = evs.back().time;
 	for (const smf::event &x : evs)
 		e.ports = std::max(e.ports, int(x.port) + 1);
