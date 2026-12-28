@@ -40,6 +40,8 @@ public:
 		std::string path;
 		std::string name;     // ファイル名
 		std::string title;    // 曲名（ファイルに無ければ空）
+		std::string format;   // フォーマット（GM / GM2 / GS / XG）
+		int added_order = 0;  // 追加順
 		double length = 0;    // 秒
 		int ports = 1;        // 使っている口の数
 		// 読み込んだ中身。path が空の曲（iOS のファイル選択、wasm）はこれが
@@ -85,6 +87,7 @@ public:
 	                     std::string &err, int *index = nullptr);
 	void remove(int index);              // 鳴らしている曲を消したら止まる
 	void move(int from, int to);         // 並べ替え
+	void sort_by(int column, bool ascending); // ソート
 	void clear();                        // 止めて、全部消す
 	// 一覧が変わるたびに増える数（保存する側が、変わったかを見る）と、一覧の道だけ（中身がメモリにだけある曲は除く）
 	unsigned revision() const { return m_rev.load(std::memory_order_relaxed); }
