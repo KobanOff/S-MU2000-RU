@@ -305,7 +305,7 @@ public:
 private:
 	static bool is_midi_ext(const std::filesystem::path &p)
 	{
-		std::string ext = p.extension().u8string();
+		std::string ext = smu2000::path_to_ansi(p.extension());
 		for (char &c : ext)
 			if (c >= 'A' && c <= 'Z')
 				c = char(c - 'A' + 'a');
@@ -349,23 +349,23 @@ private:
 		m_browser_files.clear();
 		m_browser_sel = -1;
 		std::error_code ec;
-		std::filesystem::path dir = std::filesystem::u8path(m_browser_dir);
+		std::filesystem::path dir = smu2000::path_from_ansi(m_browser_dir);
 		if (m_browser_dir.empty() || !std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
 			const auto cur_paths = m_play.paths();
 			if (!cur_paths.empty()) {
-				std::filesystem::path first_p = std::filesystem::u8path(cur_paths[0]).parent_path();
+				std::filesystem::path first_p = smu2000::path_from_ansi(cur_paths[0]).parent_path();
 				if (!first_p.empty() && std::filesystem::exists(first_p, ec))
 					dir = first_p;
 			}
 			if (dir.empty() || !std::filesystem::exists(dir, ec))
 				dir = std::filesystem::current_path(ec);
-			m_browser_dir = dir.u8string();
+			m_browser_dir = smu2000::path_to_ansi(dir);
 		}
 		for (const auto &ent : std::filesystem::directory_iterator(dir, ec)) {
 			if (ent.is_directory(ec)) {
-				m_browser_dirs.push_back(ent.path().filename().u8string());
+				m_browser_dirs.push_back(smu2000::path_to_ansi(ent.path().filename()));
 			} else if (ent.is_regular_file(ec) && is_midi_ext(ent.path())) {
-				m_browser_files.push_back(ent.path().filename().u8string());
+				m_browser_files.push_back(smu2000::path_to_ansi(ent.path().filename()));
 			}
 		}
 		std::sort(m_browser_dirs.begin(), m_browser_dirs.end());
@@ -433,10 +433,8 @@ private:
 		ImGui::SameLine();
 		if (ImGui::Button(UI_TEXT(ply_mgr_delete, "Delete"))) {
 			const std::string old_p = playlist::named_path(m_active_playlist);
-			if (!old_p.empty()) {
-				std::error_code ec;
-				std::filesystem::remove(std::filesystem::u8path(old_p), ec);
-			}
+			if (!old_p.empty())
+				std::remove(old_p.c_str());
 			m_active_playlist.clear();
 			refresh_saved_playlists();
 			load_manager_items();
@@ -468,9 +466,7 @@ private:
 						m_mgr_status = UI_TEXT(ply_mgr_saved, "Playlist saved.");
 					} else if (m_name_mode == 3 && !m_active_playlist.empty()) {
 						const std::string src = playlist::named_path(m_active_playlist);
-						std::error_code ec;
-						std::filesystem::rename(std::filesystem::u8path(src), std::filesystem::u8path(dst), ec);
-						if (!ec) {
+						if (smu2000::replace_file(src, dst)) {
 							m_active_playlist = clean;
 							refresh_saved_playlists();
 							load_manager_items();
@@ -535,7 +531,7 @@ private:
 		ImGui::BeginChild("##pl_left_list", ImVec2(0, 0), false);
 		for (int i = 0; i < int(m_mgr_items.size()); i++) {
 			ImGui::PushID(i);
-			const std::string fname = std::filesystem::u8path(m_mgr_items[size_t(i)]).filename().u8string();
+			const std::string fname = smu2000::path_to_ansi(smu2000::path_from_ansi(m_mgr_items[size_t(i)]).filename());
 			char row[512];
 			std::snprintf(row, sizeof(row), "%d. %s", i + 1, fname.c_str());
 			if (ImGui::Selectable(row, m_mgr_sel == i))
@@ -572,9 +568,10 @@ private:
 		ImGui::SameLine();
 		ImGui::BeginChild("##pl_right", ImVec2(0, -bottom_h), true);
 		if (ImGui::SmallButton(UI_TEXT(ply_mgr_folder_up, "Up dir"))) {
-			std::filesystem::path p = std::filesystem::u8path(m_browser_dir).parent_path();
-			if (!p.empty() && p.u8string() != m_browser_dir) {
-				m_browser_dir = p.u8string();
+			std::filesystem::path p = smu2000::path_from_ansi(m_browser_dir).parent_path();
+			const std::string up = smu2000::path_to_ansi(p);
+			if (!up.empty() && up != m_browser_dir) {
+				m_browser_dir = up;
 				refresh_browser();
 			}
 		}
