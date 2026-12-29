@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -26,24 +25,23 @@ inline std::string default_path()
 	return base.empty() ? std::string() : smu2000::join(base, "playlist.m3u");
 }
 
-// Пользовательские плейлисты хранятся в подпапке playlists/ внутри папки конфигурации
-inline std::string playlists_dir()
+// ユーザー保存プレイリスト用フォルダー（playlists/）
+inline std::string folder_path()
 {
 	const std::string base = smu2000::ensure_config_dir();
 	if (base.empty())
 		return std::string();
 	const std::string dir = smu2000::join(base, "playlists");
-	std::error_code ec;
-	std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+	smu2000::ensure_dir(dir);
 	return dir;
 }
 
+// ファイル名として危険な文字を '_' に置換
 inline std::string sanitize_name(const std::string &raw)
 {
 	std::string out;
-	out.reserve(raw.size());
 	for (unsigned char c : raw) {
-		if (c < 32 || c == '<' || c == '>' || c == ':' || c == '"' || c == '/' || c == '\\' || c == '|' || c == '?' || c == '*')
+		if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
 			out.push_back('_');
 		else
 			out.push_back(char(c));
@@ -57,35 +55,14 @@ inline std::string sanitize_name(const std::string &raw)
 	return out;
 }
 
+// 名前からフルパスを組み立てる（.m3u8）
 inline std::string named_path(const std::string &name)
 {
-	const std::string dir = playlists_dir();
+	const std::string dir = folder_path();
 	const std::string clean = sanitize_name(name);
 	if (dir.empty() || clean.empty())
 		return std::string();
 	return smu2000::join(dir, clean + ".m3u8");
-}
-
-inline std::vector<std::string> list_saved()
-{
-	std::vector<std::string> names;
-	const std::string dir = playlists_dir();
-	if (dir.empty())
-		return names;
-	std::error_code ec;
-	for (const auto &entry : std::filesystem::directory_iterator(std::filesystem::u8path(dir), ec)) {
-		if (!entry.is_regular_file(ec))
-			continue;
-		const std::filesystem::path p = entry.path();
-		std::string ext = p.extension().u8string();
-		for (char &ch : ext)
-			if (ch >= 'A' && ch <= 'Z')
-				ch = char(ch - 'A' + 'a');
-		if (ext == ".m3u" || ext == ".m3u8")
-			names.push_back(p.stem().u8string());
-	}
-	std::sort(names.begin(), names.end());
-	return names;
 }
 
 // .m3u / .m3u8 か（大文字小文字を問わない）
@@ -107,21 +84,28 @@ inline bool is_playlist(const std::string &path)
 	return ends(".m3u") || ends(".m3u8");
 }
 
+// 保存済みプレイリスト名の一覧（拡張子なし、昇順）
+inline std::vector<std::string> list_saved()
+{
+	std::vector<std::string> names;
+	const std::string dir = folder_path();
+	if (dir.empty())
+		return names;
+	for (const smu2000::dir_entry &e : smu2000::list_dir(dir)) {
+		if (e.is_dir || !is_playlist(e.name))
+			continue;
+		const size_t dot = e.name.find_last_of('.');
+		names.push_back(dot == std::string::npos ? e.name : e.name.substr(0, dot));
+	}
+	std::sort(names.begin(), names.end());
+	return names;
+}
+
 // 読む。並んでいる道（読めなければ空）
 inline std::vector<std::string> read(const std::string &path)
 {
 	std::vector<std::string> out;
 	std::FILE *f = std::fopen(path.c_str(), "rb");
-	if (!f) {
-		std::error_code ec;
-		std::filesystem::path fp = std::filesystem::u8path(path);
-		if (std::filesystem::exists(fp, ec)) {
-			// Fallback for UTF-8 paths on Windows
-#ifdef _WIN32
-			f = _wfopen(fp.c_str(), L"rb");
-#endif
-		}
-	}
 	if (!f)
 		return out;
 	std::string text;
@@ -164,23 +148,16 @@ inline bool write(const std::string &path, const std::vector<std::string> &paths
 		if (!p.empty())
 			text += p + "\n";
 	const std::string tmp = path + ".tmp";
-#ifdef _WIN32
-	std::FILE *f = _wfopen(std::filesystem::u8path(tmp).c_str(), L"wb");
-#else
 	std::FILE *f = std::fopen(tmp.c_str(), "wb");
-#endif
 	if (!f)
 		return false;
 	const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
 	if (std::fclose(f) != 0 || !ok) {
-		std::error_code ec;
-		std::filesystem::remove(std::filesystem::u8path(tmp), ec);
+		std::remove(tmp.c_str());
 		return false;
 	}
-	std::error_code ec;
-	std::filesystem::remove(std::filesystem::u8path(path), ec);
-	std::filesystem::rename(std::filesystem::u8path(tmp), std::filesystem::u8path(path), ec);
-	return !ec;
+	std::remove(path.c_str());
+	return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
 
 } // namespace ui::playlist
