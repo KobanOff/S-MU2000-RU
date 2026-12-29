@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -247,7 +249,7 @@ public:
 
 				// 2: Формат
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(e.format.empty() ? "SMF" : e.format.c_str());
+				ImGui::TextUnformatted(e.format.empty() ? "GM" : e.format.c_str());
 
 				// 3: Длительность
 				ImGui::TableNextColumn();
@@ -268,7 +270,7 @@ public:
 		if (remove >= 0)
 			m_play.remove(remove);
 
-		// ---- 足す・消す
+		// ---- 足す・消す・プレイリスト管理
 		if (xgui::file_dialogs() && xgui::midi_dialog()) {
 			if (ImGui::Button(UI_TEXT(ply_add, "Add files...")))
 				xgui::ask_open_midi();
@@ -278,6 +280,11 @@ public:
 		if (ImGui::Button(UI_TEXT(ply_clear, "Clear the list")))
 			m_play.clear();
 		ImGui::EndDisabled();
+		ImGui::SameLine();
+		if (ImGui::Button(UI_TEXT(ply_mgr_btn, "Playlists..."))) {
+			open_playlist_manager();
+		}
+
 		// 道を打って足す（ファイルの窓が無い所でも使える）
 		ImGui::SetNextItemWidth(-fs * 5);
 		const bool enter = ImGui::InputTextWithHint("##path", UI_TEXT(ply_path, "Path of a MIDI file"), m_path, sizeof(m_path),
@@ -290,10 +297,345 @@ public:
 		}
 		if (!m_note.empty())
 			ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s", m_note.c_str());
+
+		draw_playlist_manager(br, fs);
 		ImGui::End();
 	}
 
 private:
+	static bool is_midi_ext(const std::filesystem::path &p)
+	{
+		std::string ext = p.extension().u8string();
+		for (char &c : ext)
+			if (c >= 'A' && c <= 'Z')
+				c = char(c - 'A' + 'a');
+		return ext == ".mid" || ext == ".midi" || ext == ".kar" || ext == ".rmi";
+	}
+
+	void refresh_saved_playlists()
+	{
+		m_saved_names = playlist::list_saved();
+		if (!m_active_playlist.empty()) {
+			if (std::find(m_saved_names.begin(), m_saved_names.end(), m_active_playlist) == m_saved_names.end())
+				m_active_playlist.clear();
+		}
+	}
+
+	void load_manager_items()
+	{
+		m_mgr_items.clear();
+		m_mgr_sel = -1;
+		if (m_active_playlist.empty()) {
+			m_mgr_items = m_play.paths();
+		} else {
+			const std::string p = playlist::named_path(m_active_playlist);
+			if (!p.empty())
+				m_mgr_items = playlist::read(p);
+		}
+	}
+
+	void save_manager_items()
+	{
+		if (m_active_playlist.empty())
+			return;
+		const std::string p = playlist::named_path(m_active_playlist);
+		if (!p.empty())
+			playlist::write(p, m_mgr_items);
+	}
+
+	void refresh_browser()
+	{
+		m_browser_dirs.clear();
+		m_browser_files.clear();
+		m_browser_sel = -1;
+		std::error_code ec;
+		std::filesystem::path dir = std::filesystem::u8path(m_browser_dir);
+		if (m_browser_dir.empty() || !std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+			const auto cur_paths = m_play.paths();
+			if (!cur_paths.empty()) {
+				std::filesystem::path first_p = std::filesystem::u8path(cur_paths[0]).parent_path();
+				if (!first_p.empty() && std::filesystem::exists(first_p, ec))
+					dir = first_p;
+			}
+			if (dir.empty() || !std::filesystem::exists(dir, ec))
+				dir = std::filesystem::current_path(ec);
+			m_browser_dir = dir.u8string();
+		}
+		for (const auto &ent : std::filesystem::directory_iterator(dir, ec)) {
+			if (ent.is_directory(ec)) {
+				m_browser_dirs.push_back(ent.path().filename().u8string());
+			} else if (ent.is_regular_file(ec) && is_midi_ext(ent.path())) {
+				m_browser_files.push_back(ent.path().filename().u8string());
+			}
+		}
+		std::sort(m_browser_dirs.begin(), m_browser_dirs.end());
+		std::sort(m_browser_files.begin(), m_browser_files.end());
+	}
+
+	void open_playlist_manager()
+	{
+		m_mgr_open = true;
+		m_mgr_status.clear();
+		refresh_saved_playlists();
+		load_manager_items();
+		refresh_browser();
+		ImGui::OpenPopup(UI_TEXT(ply_mgr_title, "Playlist Manager"));
+	}
+
+	void draw_playlist_manager(bridge &br, float fs)
+	{
+		const char *popup_title = UI_TEXT(ply_mgr_title, "Playlist Manager");
+		if (m_mgr_open && !ImGui::IsPopupOpen(popup_title))
+			ImGui::OpenPopup(popup_title);
+
+		ImGui::SetNextWindowSize(ImVec2(fs * 46.0f, fs * 31.0f), ImGuiCond_FirstUseEver);
+		if (!ImGui::BeginPopupModal(popup_title, &m_mgr_open))
+			return;
+
+		// ---- Верхняя панель выбора и управления плейлистами
+		const char *def_label = UI_TEXT(ply_mgr_default, "(Default)");
+		const char *preview = m_active_playlist.empty() ? def_label : m_active_playlist.c_str();
+		ImGui::SetNextItemWidth(fs * 15.0f);
+		if (ImGui::BeginCombo("##pl_select", preview)) {
+			if (ImGui::Selectable(def_label, m_active_playlist.empty())) {
+				m_active_playlist.clear();
+				load_manager_items();
+			}
+			for (const std::string &name : m_saved_names) {
+				const bool sel = (m_active_playlist == name);
+				if (ImGui::Selectable(name.c_str(), sel)) {
+					m_active_playlist = name;
+					load_manager_items();
+				}
+			}
+			ImGui::EndCombo();
+		}
+
+		ImGui::SameLine();
+		if (ImGui::Button(UI_TEXT(ply_mgr_new, "New"))) {
+			m_name_mode = 1;
+			m_name_buf[0] = 0;
+			ImGui::OpenPopup("##pl_name_popup");
+		}
+		ImGui::SameLine();
+		if (ImGui::Button(UI_TEXT(ply_mgr_save_as, "Save current as..."))) {
+			m_name_mode = 2;
+			m_name_buf[0] = 0;
+			ImGui::OpenPopup("##pl_name_popup");
+		}
+		ImGui::SameLine();
+		ImGui::BeginDisabled(m_active_playlist.empty());
+		if (ImGui::Button(UI_TEXT(ply_mgr_rename, "Rename"))) {
+			m_name_mode = 3;
+			std::snprintf(m_name_buf, sizeof(m_name_buf), "%s", m_active_playlist.c_str());
+			ImGui::OpenPopup("##pl_name_popup");
+		}
+		ImGui::SameLine();
+		if (ImGui::Button(UI_TEXT(ply_mgr_delete, "Delete"))) {
+			const std::string old_p = playlist::named_path(m_active_playlist);
+			if (!old_p.empty()) {
+				std::error_code ec;
+				std::filesystem::remove(std::filesystem::u8path(old_p), ec);
+			}
+			m_active_playlist.clear();
+			refresh_saved_playlists();
+			load_manager_items();
+			m_mgr_status = UI_TEXT(ply_mgr_deleted, "Playlist deleted.");
+		}
+		ImGui::EndDisabled();
+
+		// Всплывающее окошко ввода имени (Новый / Сохранить текущий как / Переименовать)
+		if (ImGui::BeginPopup("##pl_name_popup")) {
+			ImGui::TextUnformatted(UI_TEXT(ply_mgr_enter_name, "Playlist name:"));
+			ImGui::SetNextItemWidth(fs * 16.0f);
+			const bool ok_enter = ImGui::InputText("##pl_name_in", m_name_buf, sizeof(m_name_buf), ImGuiInputTextFlags_EnterReturnsTrue);
+			if (ImGui::Button(UI_TEXT(ply_mgr_ok, "OK")) || ok_enter) {
+				const std::string clean = playlist::sanitize_name(m_name_buf);
+				if (!clean.empty()) {
+					const std::string dst = playlist::named_path(clean);
+					if (m_name_mode == 1) {
+						playlist::write(dst, {});
+						m_active_playlist = clean;
+						refresh_saved_playlists();
+						load_manager_items();
+						m_mgr_status = UI_TEXT(ply_mgr_saved, "Playlist saved.");
+					} else if (m_name_mode == 2) {
+						std::vector<std::string> cur_paths = m_active_playlist.empty() ? m_play.paths() : m_mgr_items;
+						playlist::write(dst, cur_paths);
+						m_active_playlist = clean;
+						refresh_saved_playlists();
+						load_manager_items();
+						m_mgr_status = UI_TEXT(ply_mgr_saved, "Playlist saved.");
+					} else if (m_name_mode == 3 && !m_active_playlist.empty()) {
+						const std::string src = playlist::named_path(m_active_playlist);
+						std::error_code ec;
+						std::filesystem::rename(std::filesystem::u8path(src), std::filesystem::u8path(dst), ec);
+						if (!ec) {
+							m_active_playlist = clean;
+							refresh_saved_playlists();
+							load_manager_items();
+							m_mgr_status = UI_TEXT(ply_mgr_saved, "Playlist saved.");
+						}
+					}
+				}
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button(UI_TEXT(ply_mgr_cancel, "Cancel")))
+				ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		}
+
+		ImGui::Separator();
+
+		const float bottom_h = ImGui::GetFrameHeightWithSpacing() * 2.2f;
+		const float avail_w = ImGui::GetContentRegionAvail().x;
+		const float mid_btn_w = fs * 7.2f;
+		const float side_w = (avail_w - mid_btn_w - ImGui::GetStyle().ItemSpacing.x * 2.0f) * 0.5f;
+
+		// ---- ЛЕВАЯ КОЛОНКА: состав плейлиста
+		ImGui::BeginChild("##pl_left", ImVec2(side_w, -bottom_h), true);
+		ImGui::Text("%s (%d)", UI_TEXT(ply_mgr_tracks, "Tracks in playlist"), int(m_mgr_items.size()));
+		ImGui::Separator();
+
+		// Кнопки порядка внутри плейлиста
+		ImGui::BeginDisabled(m_mgr_sel <= 0 || m_mgr_sel >= int(m_mgr_items.size()));
+		if (ImGui::SmallButton(UI_TEXT(ply_mgr_up, "Up"))) {
+			std::swap(m_mgr_items[size_t(m_mgr_sel)], m_mgr_items[size_t(m_mgr_sel - 1)]);
+			m_mgr_sel--;
+			save_manager_items();
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(m_mgr_sel < 0 || m_mgr_sel + 1 >= int(m_mgr_items.size()));
+		if (ImGui::SmallButton(UI_TEXT(ply_mgr_down, "Down"))) {
+			std::swap(m_mgr_items[size_t(m_mgr_sel)], m_mgr_items[size_t(m_mgr_sel + 1)]);
+			m_mgr_sel++;
+			save_manager_items();
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(m_mgr_sel < 0 || m_mgr_sel >= int(m_mgr_items.size()));
+		if (ImGui::SmallButton(UI_TEXT(ply_mgr_remove, "Remove"))) {
+			m_mgr_items.erase(m_mgr_items.begin() + m_mgr_sel);
+			if (m_mgr_sel >= int(m_mgr_items.size()))
+				m_mgr_sel = int(m_mgr_items.size()) - 1;
+			save_manager_items();
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(m_mgr_items.empty());
+		if (ImGui::SmallButton(UI_TEXT(ply_clear, "Clear the list"))) {
+			m_mgr_items.clear();
+			m_mgr_sel = -1;
+			save_manager_items();
+		}
+		ImGui::EndDisabled();
+
+		ImGui::BeginChild("##pl_left_list", ImVec2(0, 0), false);
+		for (int i = 0; i < int(m_mgr_items.size()); i++) {
+			ImGui::PushID(i);
+			const std::string fname = std::filesystem::u8path(m_mgr_items[size_t(i)]).filename().u8string();
+			char row[512];
+			std::snprintf(row, sizeof(row), "%d. %s", i + 1, fname.c_str());
+			if (ImGui::Selectable(row, m_mgr_sel == i))
+				m_mgr_sel = i;
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("%s", m_mgr_items[size_t(i)].c_str());
+			ImGui::PopID();
+		}
+		ImGui::EndChild();
+		ImGui::EndChild();
+
+		// ---- СРЕДНЯЯ КОЛОНКА: кнопки добавления из браузера в плейлист (как в VanBasco)
+		ImGui::SameLine();
+		ImGui::BeginChild("##pl_mid", ImVec2(mid_btn_w, -bottom_h), false);
+		ImGui::Dummy(ImVec2(0, fs * 6.0f));
+		ImGui::BeginDisabled(m_browser_sel < 0 || m_browser_sel >= int(m_browser_files.size()));
+		if (ImGui::Button(UI_TEXT(ply_mgr_add_one, "<- Add"), ImVec2(-1, 0))) {
+			const std::string full = smu2000::join(m_browser_dir, m_browser_files[size_t(m_browser_sel)]);
+			m_mgr_items.push_back(full);
+			save_manager_items();
+		}
+		ImGui::EndDisabled();
+		ImGui::Spacing();
+		ImGui::BeginDisabled(m_browser_files.empty());
+		if (ImGui::Button(UI_TEXT(ply_mgr_add_all, "<- Add all"), ImVec2(-1, 0))) {
+			for (const std::string &f : m_browser_files)
+				m_mgr_items.push_back(smu2000::join(m_browser_dir, f));
+			save_manager_items();
+		}
+		ImGui::EndDisabled();
+		ImGui::EndChild();
+
+		// ---- ПРАВАЯ КОЛОНКА: браузер папок и MIDI-файлов
+		ImGui::SameLine();
+		ImGui::BeginChild("##pl_right", ImVec2(0, -bottom_h), true);
+		if (ImGui::SmallButton(UI_TEXT(ply_mgr_folder_up, "Up dir"))) {
+			std::filesystem::path p = std::filesystem::u8path(m_browser_dir).parent_path();
+			if (!p.empty() && p.u8string() != m_browser_dir) {
+				m_browser_dir = p.u8string();
+				refresh_browser();
+			}
+		}
+		ImGui::SameLine();
+		char dir_buf[1024];
+		std::snprintf(dir_buf, sizeof(dir_buf), "%s", m_browser_dir.c_str());
+		ImGui::SetNextItemWidth(-1);
+		if (ImGui::InputText("##dir_path", dir_buf, sizeof(dir_buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+			m_browser_dir = dir_buf;
+			refresh_browser();
+		}
+		ImGui::Separator();
+
+		ImGui::BeginChild("##pl_right_list", ImVec2(0, 0), false);
+		for (int i = 0; i < int(m_browser_dirs.size()); i++) {
+			ImGui::PushID(100000 + i);
+			std::string label_d = "[" + m_browser_dirs[size_t(i)] + "]";
+			if (ImGui::Selectable(label_d.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+			    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+				m_browser_dir = smu2000::join(m_browser_dir, m_browser_dirs[size_t(i)]);
+				refresh_browser();
+				ImGui::PopID();
+				break;
+			}
+			ImGui::PopID();
+		}
+		for (int i = 0; i < int(m_browser_files.size()); i++) {
+			ImGui::PushID(200000 + i);
+			if (ImGui::Selectable(m_browser_files[size_t(i)].c_str(), m_browser_sel == i, ImGuiSelectableFlags_AllowDoubleClick)) {
+				m_browser_sel = i;
+				if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+					m_mgr_items.push_back(smu2000::join(m_browser_dir, m_browser_files[size_t(i)]));
+					save_manager_items();
+				}
+			}
+			ImGui::PopID();
+		}
+		ImGui::EndChild();
+		ImGui::EndChild();
+
+		// ---- Нижняя панель действий окна
+		ImGui::Separator();
+		if (ImGui::Button(UI_TEXT(ply_mgr_load_player, "Load into player"))) {
+			m_play.clear();
+			add_all(m_mgr_items, br);
+			m_mgr_open = false;
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button(UI_TEXT(ply_mgr_close, "Close"))) {
+			m_mgr_open = false;
+			ImGui::CloseCurrentPopup();
+		}
+		if (!m_mgr_status.empty()) {
+			ImGui::SameLine();
+			ImGui::TextColored(ImVec4(0.55f, 0.90f, 0.60f, 1.0f), "%s", m_mgr_status.c_str());
+		}
+
+		ImGui::EndPopup();
+	}
+
 	static float calc_column_auto_width(int col, const std::vector<player::entry> &list, const char *fmt_header, float fs)
 	{
 		const float pad = ImGui::GetStyle().CellPadding.x * 2.0f + fs * 1.4f;
@@ -314,7 +656,7 @@ private:
 		} else if (col == 2) {
 			max_w = ImGui::CalcTextSize(fmt_header).x;
 			for (const auto &e : list) {
-				const char *s = e.format.empty() ? "SMF" : e.format.c_str();
+				const char *s = e.format.empty() ? "GM" : e.format.c_str();
 				max_w = std::max(max_w, ImGui::CalcTextSize(s).x);
 			}
 		} else if (col == 3) {
@@ -366,6 +708,20 @@ private:
 	std::string m_note;       // 足せなかった理由
 	int m_auto_fit_col = -1;
 	bool m_auto_fit_all = false;
+
+	// Менеджер плейлистов
+	bool m_mgr_open = false;
+	std::string m_active_playlist;
+	std::vector<std::string> m_saved_names;
+	std::vector<std::string> m_mgr_items;
+	int m_mgr_sel = -1;
+	int m_name_mode = 0;
+	char m_name_buf[256] = {};
+	std::string m_mgr_status;
+	std::string m_browser_dir;
+	std::vector<std::string> m_browser_dirs;
+	std::vector<std::string> m_browser_files;
+	int m_browser_sel = -1;
 };
 
 } // namespace ui
