@@ -281,9 +281,9 @@ public:
 			m_play.clear();
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		if (ImGui::Button(UI_TEXT(ply_mgr_btn, "Playlists..."))) {
-			open_playlist_manager();
-		}
+			// Вызов отдельного окна менеджера плейлистов (вместо встроенного попапа)
+		 	if (ImGui::Button(UI_TEXT(ply_mgr_btn, "Playlists...")))
+ 		xgui::request_playlist_window();
 
 		// Добавление по введённому пути (работает даже там, где нет системного окна выбора файлов)
 		ImGui::SetNextItemWidth(-fs * 5);
@@ -298,7 +298,6 @@ public:
 		if (!m_note.empty())
 			ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s", m_note.c_str());
 
-		draw_playlist_manager(br, fs);
 		ImGui::End();
 	}
 
