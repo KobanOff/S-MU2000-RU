@@ -234,8 +234,8 @@ public:
 		paint_into(dl, w, middle, f);
 	}
 
-	// The wait/drop fragment for the status line (WASAPI: 待ち + 遅れ,
-	// CoreAudio: 遅れ). Called only when the device is up
+	// Фрагмент с ожиданием/потерями для строки состояния (WASAPI: ожидание + опоздания,
+// CoreAudio: опоздания). Вызывается только тогда, когда устройство активно
 	virtual void format_middle(char *dst, std::size_t n) = 0;
 	// Opens one PC window (host windows differ)
 	virtual void open_pc_window(pc_window &w) = 0;
