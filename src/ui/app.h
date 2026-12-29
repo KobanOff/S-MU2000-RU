@@ -56,6 +56,7 @@
 #include "card_folder.h"
 #include "ui/player_view.h"
 #include "ui/playlist.h"
+#include "ui/playlist_view.h"
 #include "ui/keyboard_view.h"
 #include "ui/tool_args.h"
 #include "ui/settings.h"
@@ -141,6 +142,9 @@ public:
 	pc_window settings_win{ std::make_unique<settings_view>(preferences_state, preferences_actions) };
 	// Окно MIDI-плеера. Есть только в GUI (6 окон выше присутствуют и в плагине)
 	pc_window player_win{ std::make_unique<player_view>(play) };
+	// Отдельное окно менеджера плейлистов
+	pc_window playlist_win{ std::make_unique<playlist_view>(play) };
+
 	// Окно плат расширения (Plug-in Board). Также есть только в GUI (в плагине эта секция отображается в окне мастера; см. xgui::set_board_window)
 	pc_window board_win{ std::make_unique<board_editor>() };
 
@@ -218,6 +222,11 @@ public:
 			// Кнопка «Платы расширения...» в окне мастера
 			if (xgui::take_board_window_request())
 				open_pc_window(board_win);
+			// Отдельное окно менеджера плейлистов
+			playlist_win.frame(panel.xg(), panel.ram(), br);
+			if (xgui::take_playlist_window_request())
+				open_pc_window(playlist_win);
+
 			ImGui::SetCurrentContext(panel_ctx);
 		}
 	}
@@ -1677,6 +1686,7 @@ public:
 		{
 			ImGuiContext *const panel_ctx = ImGui::GetCurrentContext();
 			player_win.shutdown(br);
+			playlist_win.shutdown(br);
 			board_win.shutdown(br);
 			keyboard_win.shutdown(br);
 			settings_win.shutdown(br);
