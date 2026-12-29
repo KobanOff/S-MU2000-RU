@@ -68,12 +68,12 @@ public:
 
 		// ---- Верхняя панель выбора и управления сохранёнными плейлистами
 		const std::string active_label = m_active_playlist.empty()
-			? std::string(UI_TEXT(ply_mgr_default, "(Current / default)"))
+			? std::string(UI_TEXT(ply_mgr_default, "Current (unsaved)"))
 			: m_active_playlist;
 
 		ImGui::SetNextItemWidth(fs * 14.0f);
 		if (ImGui::BeginCombo("##pl_select", active_label.c_str())) {
-			if (ImGui::Selectable(UI_TEXT(ply_mgr_default, "(Current / default)"), m_active_playlist.empty())) {
+			if (ImGui::Selectable(UI_TEXT(ply_mgr_default, "Current (unsaved)"), m_active_playlist.empty())) {
 				m_active_playlist.clear();
 				m_mgr_items = m_play.paths();
 				m_mgr_sel = m_mgr_items.empty() ? -1 : 0;
@@ -96,7 +96,7 @@ public:
 			m_name_buf[0] = '\0';
 		}
 		ImGui::SameLine();
-		if (ImGui::Button(UI_TEXT(ply_mgr_save_as, "Save as..."))) {
+		if (ImGui::Button(UI_TEXT(ply_mgr_save_as, "Save As..."))) {
 			m_name_mode = 2;
 			std::snprintf(m_name_buf, sizeof(m_name_buf), "%s", m_active_playlist.c_str());
 		}
@@ -136,14 +136,14 @@ public:
 						if (!dst.empty() && playlist::write(dst, m_mgr_items)) {
 							m_active_playlist = clean;
 							refresh_saved_playlists();
-							m_mgr_note = UI_TEXT(ply_mgr_saved, "Saved.");
+							m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
 						}
 					} else if (m_name_mode == 2) {
 						const std::string dst = playlist::named_path(clean);
 						if (!dst.empty() && playlist::write(dst, m_mgr_items)) {
 							m_active_playlist = clean;
 							refresh_saved_playlists();
-							m_mgr_note = UI_TEXT(ply_mgr_saved, "Saved.");
+							m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
 						}
 					} else if (m_name_mode == 3 && !m_active_playlist.empty()) {
 						const std::string src = playlist::named_path(m_active_playlist);
@@ -152,7 +152,7 @@ public:
 							if (smu2000::replace_file(src, dst)) {
 								m_active_playlist = clean;
 								refresh_saved_playlists();
-								m_mgr_note = UI_TEXT(ply_mgr_saved, "Saved.");
+								m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
 							}
 						}
 					}
@@ -207,7 +207,7 @@ public:
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 		ImGui::BeginDisabled(m_mgr_items.empty());
-		if (ImGui::SmallButton(UI_TEXT(ply_clear, "Clear"))) {
+		if (ImGui::SmallButton(UI_TEXT(ply_clear, "Clear the list"))) {
 			m_mgr_items.clear();
 			m_mgr_sel = -1;
 			autosave_active_playlist();
@@ -304,7 +304,7 @@ public:
 			const std::string def_p = playlist::default_path();
 			if (!def_p.empty())
 				playlist::write(def_p, m_play.paths());
-			m_mgr_note = UI_TEXT(ply_mgr_saved, "Saved.");
+			m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
 		}
 
 		ImGui::End();
