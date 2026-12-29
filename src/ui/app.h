@@ -686,7 +686,7 @@ public:
 		request_midi(midi_routes, dev < 0 ? std::string() : names[size_t(dev)], false, true);
 	}
 	int edit_dest(int port) const { return edit_out_name.empty() ? (port == 1 ? 1 : 0) : 2; }
-	// 音色の窓に、送り先の品書きと送る道を渡す
+	// Передаёт в окно тембра партии список получателей и маршрут отправки
 	void wire_send_out()
 	{
 		xgui::out_hooks h;
@@ -875,7 +875,7 @@ public:
 	{
 		panel.tick(br);
 		if (audio_ready.load() && !audio_job.busy() && out && out->produced())
-			br.set_cpu(float(out->cpu_recent()));   // 直近の重さ（平均は終わりの集計に）
+			br.set_cpu(float(out->cpu_recent()));   // Текущая нагрузка (среднее значение подсчитывается при завершении работы)
 		br.set_engine(eng ? eng->native_engine.load() : -1);
 		card_tick();
 		report_drops();
