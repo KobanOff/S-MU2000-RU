@@ -68,12 +68,12 @@ public:
 
 		// ---- Верхняя панель выбора и управления сохранёнными плейлистами
 		const std::string active_label = m_active_playlist.empty()
-			? std::string(UI_TEXT(ply_mgr_default, "Current (unsaved)"))
+			? std::string(UI_TEXT(ply_mgr_default, "(Default)"))
 			: m_active_playlist;
 
 		ImGui::SetNextItemWidth(fs * 14.0f);
 		if (ImGui::BeginCombo("##pl_select", active_label.c_str())) {
-			if (ImGui::Selectable(UI_TEXT(ply_mgr_default, "Current (unsaved)"), m_active_playlist.empty())) {
+			if (ImGui::Selectable(UI_TEXT(ply_mgr_default, "(Default)"), m_active_playlist.empty())) {
 				m_active_playlist.clear();
 				m_mgr_items = m_play.paths();
 				m_mgr_sel = m_mgr_items.empty() ? -1 : 0;
@@ -96,7 +96,7 @@ public:
 			m_name_buf[0] = '\0';
 		}
 		ImGui::SameLine();
-		if (ImGui::Button(UI_TEXT(ply_mgr_save_as, "Save As..."))) {
+		if (ImGui::Button(UI_TEXT(ply_mgr_save_as, "Save current as..."))) {
 			m_name_mode = 2;
 			std::snprintf(m_name_buf, sizeof(m_name_buf), "%s", m_active_playlist.c_str());
 		}
