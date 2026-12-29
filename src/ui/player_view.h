@@ -1,9 +1,9 @@
 // license:BSD-3-Clause
 //
-// MIDI プレイヤーの窓（イシュー #124）。曲の一覧と、再生・一時停止・前後の曲・くり返し・頭出し。
-// 中身は ui::player（player.h）が持つ。ここは見せて、押されたら頼むだけ。
-// gui だけの窓（プラグインは DAW が曲を流すので持たない）。ヘッダだけにしてあるのは、ほかの PC の窓
-// （PC_SRCS。プラグインにも入る）と一緒にリンクしないため。
+// Окно MIDI-плеера (issue #124). Список композиций, воспроизведение, пауза, переключение треков, повтор и перемотка.
+// Внутреннюю логику хранит ui::player (player.h). Этот файл отвечает только за отрисовку и передачу команд.
+// Окно только для отдельного GUI (в VST3-плагине отсутствует, так как воспроизведением управляет DAW).
+// Реализовано целиком в заголовочном файле, чтобы не линковаться вместе с общими окнами ПК (PC_SRCS).
 #ifndef S_MU2000_UI_PLAYER_VIEW_H
 #define S_MU2000_UI_PLAYER_VIEW_H
 
@@ -40,7 +40,7 @@ public:
 
 	void draw(xg::model &, const xg_snapshot &, bridge &br) override
 	{
-		// ファイルの窓で選んだもの（何曲でも）
+		// Файлы, выбранные в диалоговом окне (любое количество треков)
 		std::vector<std::string> picked;
 		if (xgui::take_midi_paths(picked))
 			add_all(picked, br);
@@ -58,7 +58,7 @@ public:
 		const player::state st = m_play.status();
 		const bool active = m_play.playing();
 
-		// ---- いまの曲
+		// ---- Текущий трек (или // ---- Текущая композиция)
 		if (active && cur >= 0 && cur < int(list.size())) {
 			const player::entry &e = list[size_t(cur)];
 			ImGui::TextUnformatted(e.title.empty() ? e.name.c_str() : e.title.c_str());
@@ -70,7 +70,7 @@ public:
 			ImGui::TextDisabled("%s", UI_TEXT(ply_idle, "Nothing is playing"));
 		}
 
-		// ---- 操作
+		// ---- Управление (или // ---- Кнопки управления)
 		if (ImGui::Button(UI_TEXT(ply_prev, "Prev"), ImVec2(fs * 3.5f, 0)))
 			m_play.prev();
 		ImGui::SameLine();
@@ -104,7 +104,7 @@ public:
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("%s", UI_TEXT(ply_loop_tip, "No loop: play the list once and stop. Loop the list: start again from the top. Loop one song: repeat the current song. Shuffle: play the list in a random order, shuffled again each time round."));
 
-		// ---- 位置。離したときに飛ぶ（引いている間は飛ばない。飛ぶたびに設定を追いかけ直すので）
+		// ---- Позиция. Перемотка срабатывает при отпускании (во время перетаскивания не перематывает, так как при каждом прыжке заново догоняются MIDI-настройки)
 		const double len = m_play.length();
 		const double pos = m_play.position();
 		if (!m_dragging)
@@ -119,7 +119,7 @@ public:
 			m_play.seek(double(m_seek));
 		ImGui::EndDisabled();
 
-		// ---- 小節・拍・テンポ
+		// ---- Такт · Доля · Темп
 		int bar = 1, beat = 1;
 		double bpm = 120;
 		if (m_play.beat(bar, beat, bpm)) {
@@ -136,7 +136,7 @@ public:
 		}
 		ImGui::Separator();
 
-		// ---- 一覧。ダブルクリックで鳴らす。列幅変更・自動調整・ソート対応。× で消す
+		// ---- Список. Двойной клик для воспроизведения. Поддерживаются изменение ширины колонок, автоподбор и сортировка. Кнопка × удаляет трек
 		const float foot = ImGui::GetFrameHeightWithSpacing() * 2.0f + (m_note.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
 		int remove = -1, play_now = -1, move_from = -1, move_to = -1;
 		const char *fmt_header = get_lang() == lang::ja ? "形式" : (get_lang() == lang::ru ? "Формат" : "Format");
@@ -270,7 +270,7 @@ public:
 		if (remove >= 0)
 			m_play.remove(remove);
 
-		// ---- 足す・消す・プレイリスト管理
+		// ---- Добавление, очистка и управление плейлистами
 		if (xgui::file_dialogs() && xgui::midi_dialog()) {
 			if (ImGui::Button(UI_TEXT(ply_add, "Add files...")))
 				xgui::ask_open_midi();
@@ -285,7 +285,7 @@ public:
 			open_playlist_manager();
 		}
 
-		// 道を打って足す（ファイルの窓が無い所でも使える）
+		// Добавление по введённому пути (работает даже там, где нет системного окна выбора файлов)
 		ImGui::SetNextItemWidth(-fs * 5);
 		const bool enter = ImGui::InputTextWithHint("##path", UI_TEXT(ply_path, "Path of a MIDI file"), m_path, sizeof(m_path),
 		                                            ImGuiInputTextFlags_EnterReturnsTrue);
@@ -667,11 +667,11 @@ private:
 		return max_w + pad;
 	}
 
-	// 足す。何も鳴らしていなければ、足した最初の曲から鳴らす
+	// Добавление треков в список. Если сейчас ничего не играет, сразу запускается первая из добавленных композиций
 	void add_all(const std::vector<std::string> &given, bridge &br)
 	{
 		m_note.clear();
-		// M3U のリスト（.m3u・.m3u8）は、中に並んでいる曲に開く
+		// Плейлисты M3U (.m3u и .m3u8) раскрываются в список содержащихся в них треков
 		std::vector<std::string> paths;
 		for (const std::string &p : given) {
 			if (!playlist::is_playlist(p)) {
@@ -702,7 +702,7 @@ private:
 	float m_seek = 0;
 	bool m_dragging = false;
 	char m_path[1024] = {};
-	std::string m_note;       // 足せなかった理由
+	std::string m_note;       // Причина, по которой не удалось добавить файл
 	int m_auto_fit_col = -1;
 	bool m_auto_fit_all = false;
 
