@@ -137,11 +137,11 @@ public:
 	pc_window sampling{ std::make_unique<sampling_editor>() };
 	settings_state preferences_state;
 	settings_actions preferences_actions;
-	pc_window keyboard_win{ std::make_unique<keyboard_view>() };     // 鍵盤だけの窓（issue #212）
+	pc_window keyboard_win{ std::make_unique<keyboard_view>() };     // Отдельное окно клавиатуры (issue #212)
 	pc_window settings_win{ std::make_unique<settings_view>(preferences_state, preferences_actions) };
-	// MIDI プレイヤーの窓。gui だけが持つ（上の 6 つはプラグインにもある）
+	// Окно MIDI-плеера. Есть только в GUI (6 окон выше присутствуют и в плагине)
 	pc_window player_win{ std::make_unique<player_view>(play) };
-	// プラグインボードの窓。これも gui だけ（プラグインではマスターの窓に欄が出る。xgui::set_board_window）
+	// Окно плат расширения (Plug-in Board). Также есть только в GUI (в плагине эта секция отображается в окне мастера; см. xgui::set_board_window)
 	pc_window board_win{ std::make_unique<board_editor>() };
 
 	struct engine *eng = nullptr;    // set once the ROMs are loaded
@@ -206,7 +206,7 @@ public:
 		serve_ain_requests();
 		pc_frame_all(list, pc, fx, shapes, master, sampling, panel.xg(), panel.ram(), br,
 		             [this](pc_window &w) { open_pc_window(w); });
-		// プレイヤーの窓も同じ刻みで。自分の ImGui の文脈に切り替えるので、パネルの文脈へ戻す（pc_host.h と同じ理由）
+		// Окно плеера обновляется с той же частотой. Поскольку оно переключается на свой контекст ImGui, после него восстанавливаем контекст панели (по той же причине, что и в pc_host.h)
 		{
 			ImGuiContext *const panel_ctx = ImGui::GetCurrentContext();
 			player_win.frame(panel.xg(), panel.ram(), br);
@@ -215,7 +215,7 @@ public:
 			save_playlist();
 			sync_settings_state();
 			settings_win.frame(panel.xg(), panel.ram(), br);
-			// マスターの窓の「プラグインボード...」
+			// Кнопка «Платы расширения...» в окне мастера
 			if (xgui::take_board_window_request())
 				open_pc_window(board_win);
 			ImGui::SetCurrentContext(panel_ctx);
@@ -700,14 +700,14 @@ public:
 		xgui::set_out_hooks(std::move(h));
 	}
 
-	// サンプリングの窓の録音デバイスの欄（bridge::set_ain_devices / request_ain）。
-	// 一覧は窓が欄を開いたときと、選び直した後に作り直す（デバイスを数えるのは重いので毎コマはしない）。
-	//
-	// **パネルを描いている最中（frame_work の中）にデバイスを数えたり開いたりしない。** Windows の UI の糸は
-	// COM の STA なので、WASAPI を初めて使うときにたまっている窓のメッセージを処理することがあり、そこで
-	// パネルの WM_PAINT が入れ子で来ると、終わっていないコマの上で ImGui::NewFrame が呼ばれて assert で落ちた
-	// （作り直した exe の初回の起動で、起動が遅いときに出た）。一覧は別の糸で数え、選び直しは描画の外で行う
-	// （Windows は窓のメッセージで、ほかは次のコマの頭で。defer_outside_paint）
+	// Список устройств записи в окне сэмплирования (bridge::set_ain_devices / request_ain).
+// Список обновляется при открытии выпадающего меню и после выбора устройства (перечисление устройств — тяжёлая операция, поэтому не выполняется на каждом кадре).
+//
+// Не перечислять и не открывать устройства во время отрисовки панели (внутри frame_work). Поток интерфейса Windows
+// использует однопоточный апартамент COM (STA), поэтому при первой инициализации WASAPI может обрабатывать накопившиеся оконные сообщения;
+// если в этот момент придёт вложенное сообщение WM_PAINT панели, вызов ImGui::NewFrame поверх незавершённого кадра приведёт к срабатыванию assert
+// (это проявлялось при первом запуске пересобранного exe, когда старт занимал больше времени). Поэтому перечисление выполняется в отдельном потоке, а смена устройства — вне отрисовки
+// (в Windows — через оконное сообщение, на остальных платформах — в начале следующего кадра через defer_outside_paint).
 	bool m_ain_listed = false;
 	std::atomic<bool> m_ain_listing{false};
 	std::thread m_ain_lister;
@@ -734,7 +734,7 @@ public:
 				choose_ain(want);
 				list_ain_async();
 			});
-		// サンプリングの窓の「カード」: 頼まれたカードを差し、差しているカードの場所を知らせる
+		// Кнопка «Карта» в окне сэмплирования: вставляет запрошенную карту и сообщает путь к текущей вставленной карте
 		std::string card;
 		if (br.take_card_request(card))
 			defer_outside_paint([this, card] {
@@ -743,7 +743,7 @@ public:
 			});
 		br.set_card_path(card_path);
 	}
-	// 描画の外で行う仕事。Windows は窓のメッセージで（app_win.h）、ほかは次のコマの頭で
+	// Задачи, выполняемые вне цикла отрисовки: в Windows — через оконное сообщение (app_win.h), на остальных платформах — в начале следующего кадра
 	std::vector<std::function<void()>> m_deferred;
 	virtual void defer_outside_paint(std::function<void()> f) { m_deferred.push_back(std::move(f)); }
 	void run_deferred()
@@ -918,7 +918,7 @@ public:
 		{
 			const std::lock_guard<std::mutex> hold(eng->card_lock);
 			eng->mu.card() = std::move(card);
-			eng->mu.card_swapped();   // firmware に抜けたのを見せる（前のカードの FAT を忘れさせる）
+			eng->mu.card_swapped();   // Сигнализирует прошивке об извлечении карты (чтобы сбросить кэш FAT предыдущей карты)
 		}
 		card_path = path;
 		card_is_folder = folder;
@@ -1402,7 +1402,7 @@ public:
 		// Decided before booting: reset() learns here whether to queue the
 		// "a host is here" notice
 		eng.mu.set_usb_host(a.usb_host);
-		play.set_usb_ports(a.usb_host);        // ファイルの口 3・4 を C・D へ送るか
+		play.set_usb_ports(a.usb_host);        // Направлять ли порты 3 и 4 файла на C и D
 		std::printf(a.usb_host ? CLI_T("MIDI goes to the USB ports (A-D, 64 parts)\n", "MIDI は USB の口（A-D の 64 パート）\n")
 		                     : CLI_T("--host-midi: the DIN ports A and B only (parts 1-32)\n", "--host-midi: DIN の口 A・B だけ（パート 1-32）\n"));
 		return true;
@@ -1463,7 +1463,7 @@ public:
 		panel.set_lcd_only(lcd_only);
 		if (!lcd_only) {
 			bar.set_items(window_bar_items(true));
-			xgui::set_board_window(true);        // マスターの窓は、ボードの欄の代わりに窓を開くボタンを出す
+			xgui::set_board_window(true);        // Окно мастера отображает кнопку открытия отдельного окна плат вместо встроенной секции плат
 			panel.set_top_inset(toolbar::HEIGHT);
 		}
 		panel.resize(a.win_w, a.win_h);
@@ -1498,11 +1498,11 @@ public:
 				else
 					std::fprintf(stderr, CLI_T("Board file: %s (%s)\n", "ボードのファイル: %s（%s）\n"), err.c_str(), r.board_file.c_str());
 			}
-			// FC ボードの音色の値を動かすコントロールチェンジの番号（FC ボード全部に共通）
+			// Номера сообщений Control Change, управляющих параметрами тембра платы FC (общие для всех плат FC)
 			fc_banks::adopt_cc(smu2000::vboard::fc_cc_parse(r.board_fc_cc));
 			if (eng)
 				eng->mu.set_fc_cc_map(fc_banks::cc_map());
-			// FC ボードの音色の組は、ボードごと（PLG-1・2・3 と 16 パートのボード）
+			// Банки тембров платы FC задаются отдельно для каждой платы (PLG-1, 2, 3 и 16-партийная плата)
 			for (int i = 0; eng && i < fc_banks::TARGETS; i++) {
 				if (r.board_fc[i].empty())
 					continue;
