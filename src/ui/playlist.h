@@ -92,7 +92,7 @@ inline std::vector<std::string> list_saved()
 	if (dir.empty())
 		return names;
 	for (const smu2000::dir_entry &e : smu2000::list_dir(dir)) {
-		if (e.is_dir || !is_playlist(e.name))
+		if (!is_playlist(e.name))
 			continue;
 		const size_t dot = e.name.find_last_of('.');
 		names.push_back(dot == std::string::npos ? e.name : e.name.substr(0, dot));
