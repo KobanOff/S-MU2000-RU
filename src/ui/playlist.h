@@ -1,8 +1,9 @@
 // license:BSD-3-Clause
 //
-// MIDI プレイヤーの曲の並びを、ファイルに書いて読み戻す（issue #211）。形は M3U（ほかのプレイヤーも読める、
-// 1 行 1 ファイルのテキスト）。UTF-8 で、頭に "#EXTM3U"。# で始まる行は飛ばす。相対の道はリストのファイルの
-// 場所から読む。gui は設定のフォルダーの playlist.m3u に、一覧が変わるたびに書き、起動のときに読み戻す
+// Запись и чтение списка композиций MIDI-плеера (issue #211). Формат M3U (обычный текст по одному файлу
+// на строку, понятный другим плеерам). Кодировка UTF-8, заголовок "#EXTM3U". Строки, начинающиеся с #,
+// пропускаются. Относительные пути читаются от папки, где лежит файл плейлиста. GUI сохраняет текущий
+// список в playlist.m3u в папке настроек при каждом изменении и загружает его обратно при запуске.
 
 #ifndef S_MU2000_UI_PLAYLIST_H
 #define S_MU2000_UI_PLAYLIST_H
@@ -18,14 +19,14 @@
 
 namespace ui::playlist {
 
-// 設定のフォルダーの playlist.m3u（作れなければ空）
+// Путь к файлу playlist.m3u в папке настроек (пустая строка, если папку не удалось создать)
 inline std::string default_path()
 {
 	const std::string base = smu2000::ensure_config_dir();
 	return base.empty() ? std::string() : smu2000::join(base, "playlist.m3u");
 }
 
-// ユーザー保存プレイリスト用フォルダー（playlists/）
+// Папка для пользовательских сохранённых плейлистов (playlists/)
 inline std::string folder_path()
 {
 	const std::string base = smu2000::ensure_config_dir();
@@ -36,7 +37,7 @@ inline std::string folder_path()
 	return dir;
 }
 
-// ファイル名として危険な文字を '_' に置換
+// Замена символов, недопустимых в имени файла, на '_'
 inline std::string sanitize_name(const std::string &raw)
 {
 	std::string out;
@@ -55,7 +56,7 @@ inline std::string sanitize_name(const std::string &raw)
 	return out;
 }
 
-// 名前からフルパスを組み立てる（.m3u8）
+// Формирование полного пути к файлу плейлиста (.m3u8) по его имени
 inline std::string named_path(const std::string &name)
 {
 	const std::string dir = folder_path();
@@ -65,7 +66,7 @@ inline std::string named_path(const std::string &name)
 	return smu2000::join(dir, clean + ".m3u8");
 }
 
-// .m3u / .m3u8 か（大文字小文字を問わない）
+// Проверка расширения .m3u / .m3u8 (без учёта регистра) 
 inline bool is_playlist(const std::string &path)
 {
 	const auto ends = [&](const char *ext) {
@@ -84,7 +85,7 @@ inline bool is_playlist(const std::string &path)
 	return ends(".m3u") || ends(".m3u8");
 }
 
-// 保存済みプレイリスト名の一覧（拡張子なし、昇順）
+// Список имён сохранённых плейлистов (без расширения, по алфавиту) 
 inline std::vector<std::string> list_saved()
 {
 	std::vector<std::string> names;
@@ -101,7 +102,7 @@ inline std::vector<std::string> list_saved()
 	return names;
 }
 
-// 読む。並んでいる道（読めなければ空）
+// Чтение плейлиста. Возвращает список путей к файлам (пустой список, если файл не удалось прочитать) 
 inline std::vector<std::string> read(const std::string &path)
 {
 	std::vector<std::string> out;
@@ -115,7 +116,7 @@ inline std::vector<std::string> read(const std::string &path)
 		text.append(buf, n);
 	std::fclose(f);
 	if (text.size() >= 3 && u8(text[0]) == 0xef && u8(text[1]) == 0xbb && u8(text[2]) == 0xbf)
-		text.erase(0, 3);                       // UTF-8 の BOM
+		text.erase(0, 3);                       // Метка порядка байтов (BOM) для UTF-8
 	const size_t slash = path.find_last_of("/\\");
 	const std::string dir = slash == std::string::npos ? std::string() : path.substr(0, slash);
 	size_t at = 0;
@@ -133,14 +134,14 @@ inline std::vector<std::string> read(const std::string &path)
 		line.erase(0, lead);
 		if (line.empty() || line[0] == '#')
 			continue;
-		// 絶対の道（/…、C:\…、\\…）でなければ、リストの場所から
+		// Если путь не является абсолютным (/…, C:\…, \\…), считаем его относительно папки, где лежит файл плейлиста
 		const bool absolute = line[0] == '/' || line[0] == '\\' || (line.size() > 2 && line[1] == ':');
 		out.push_back(absolute || dir.empty() ? line : smu2000::join(dir, line));
 	}
 	return out;
 }
 
-// 書く。うまくいけば true
+// Запись плейлиста в файл. Возвращает true при успехе
 inline bool write(const std::string &path, const std::vector<std::string> &paths)
 {
 	std::string text = "#EXTM3U\n";
