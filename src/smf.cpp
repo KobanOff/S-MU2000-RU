@@ -1,6 +1,6 @@
 // license:BSD-3-Clause
 //
-// SMF の読み込み。smf.h の説明を参照。
+// Загрузка SMF (Standard MIDI File). См. описание в smf.h.
 
 #include "compat/cli_text.h"
 #include "smf.h"
@@ -46,7 +46,8 @@ int port_from_track_name(const std::string &raw)
 		return -1;
 	const int port = s[i++] - 'a';
 	sep();
-	// 後ろは空（Part の形だけ）か、1-16 の番号
+		// Дальше должно быть либо пусто (только форма вида «PartA»), либо номер канала 1–16
+
 	if (i == s.size())
 		return part ? port : -1;
 	int n = 0, digits = 0;
@@ -58,8 +59,8 @@ int port_from_track_name(const std::string &raw)
 		return -1;
 	if (i == s.size())
 		return port;
-	// 番号の後ろに音色名などが続く形（「A01-FrHorn 2」「B10 Shroud」）は、**2 桁の番号**と区切りが
-	// あるときだけ読む（「B3 Organ」のような楽器名と紛れないように）
+	// Если после номера идёт название тембра («A01-FrHorn 2», «B10 Shroud»), распознаём порт
+	// только при наличии 2-значного номера и разделителя (чтобы не спутать с названием вроде «B3 Organ»)
 	if (digits == 2 && (s[i] == '-' || s[i] == ' ' || s[i] == '_' || s[i] == ':'))
 		return port;
 	return -1;
@@ -161,12 +162,32 @@ bool looks_like_cp1251(const std::string &raw)
 	return cyr >= 2 && bad == 0;
 }
 
-// 曲名を UTF-8 に。UTF-8 として読めればそのまま。読めなければ Windows-1251（ロシア語）を試し、
-// ほかは空にする（画面は UTF-8 しか出せない。空ならファイル名を出す）
+// Конвертация Shift_JIS (CP932) в UTF-8 (для Windows)
+std::string shift_jis_to_utf8(const std::string &raw)
+{
+#ifdef _WIN32
+	const int wn = MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, raw.data(), int(raw.size()), nullptr, 0);
+	if (wn <= 0)
+		return std::string();
+	std::wstring w(size_t(wn), L'\0');
+	MultiByteToWideChar(932, 0, raw.data(), int(raw.size()), w.data(), wn);
+	const int un = WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, nullptr, 0, nullptr, nullptr);
+	if (un <= 0)
+		return std::string();
+	std::string out(size_t(un), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, out.data(), un, nullptr, nullptr);
+	return out;
+#else
+	(void)raw;
+	return std::string();
+#endif
+}
+
+// Приводит название трека к UTF-8. Если строка уже в UTF-8 — оставляет как есть.
+// Иначе пробует Shift_JIS (японский) и Windows-1251 (кириллица); если не вышло — возвращает пустую строку (отобразится имя файла).
 std::string title_text(const std::string &raw)
 {
 	bool utf8 = true;
-	bool has_cjk = false;
 	for (size_t i = 0; i < raw.size() && utf8;) {
 		const u8 c = u8(raw[i]);
 		const int more = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
@@ -177,16 +198,18 @@ std::string title_text(const std::string &raw)
 		for (int k = 1; k <= more; k++)
 			if ((u8(raw[i + size_t(k)]) & 0xc0) != 0x80)
 				utf8 = false;
-		if (more >= 2)
-			has_cjk = true;
 		i += size_t(more) + 1;
 	}
+	// Если строка уже в валидном UTF-8 (включая японские иероглифы), возвращаем как есть
 	if (utf8)
-		return has_cjk ? std::string() : raw;
-	// If the string is valid Shift_JIS (Japanese), return empty so the UI shows the clean filename
-	// instead of missing-glyph boxes when Japanese fonts are not loaded.
-	if (is_valid_shift_jis(raw))
-		return std::string();
+		return raw;
+	// Если строка в Shift_JIS (японский), конвертируем в UTF-8
+	if (is_valid_shift_jis(raw)) {
+		std::string sjis = shift_jis_to_utf8(raw);
+		if (!sjis.empty())
+			return sjis;
+	}
+	// Если строка в Windows-1251 (кириллица), конвертируем в UTF-8
 	if (looks_like_cp1251(raw))
 		return cp1251_to_utf8(raw);
 	return std::string();
@@ -235,22 +258,28 @@ std::string detect_format(const std::vector<event> &events)
 	return "GM";
 }
 
-// Keep channel 10 (index 9) on standard XG drums (MSB 127, LSB 0) when a MIDI file
-// sends non-drum Bank Select or Part Mode = Normal without explicitly requesting
-// a melodic XG voice, and normalize unsupported GS bank MSB (1..63) on melodic channels
-// so instruments do not drop out into XG Silence banks mid-song.
+// Удерживает 10-й канал (индекс 9) на стандартных ударных XG (MSB 127, LSB 0), если MIDI-файл
+// отправляет не-ударный Bank Select или Part Mode = Normal без явного запроса мелодического тембра XG,
+// а также нормализует неподдерживаемые банки GS MSB (1..63) на мелодических каналах
+// при отсутствии GS Reset, чтобы инструменты не пропадали в тихие банки XG посреди композиции.
 void normalize_xg_gs_banks(std::vector<event> &events)
 {
 	bool explicit_normal_ch10[256] = {};
 	bool has_xg_sysex[256] = {};
+	bool has_gs_reset[256] = {};
 	for (const event &e : events) {
 		const auto &b = e.bytes;
+		// Проверка на Roland GS Reset: F0 41 <dev> 42 12 40 00 7F 00 <csum> F7
+		if (b.size() >= 10 && b[0] == 0xf0 && b[1] == 0x41 && b[3] == 0x42 &&
+		    b[4] == 0x12 && b[5] == 0x40 && b[6] == 0x00 && b[7] == 0x7f && b[8] == 0x00) {
+			has_gs_reset[e.port] = true;
+		}
 		if (b.size() >= 6 && b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 && b[3] == 0x4c) {
-			// Ignore XG System On (00 00 7E) and All Parameter Reset (00 00 7F) when detecting GS files
+			// Игнорируем XG System On (00 00 7E) и All Parameter Reset (00 00 7F) при определении XG SysEx
 			const bool is_reset = (b.size() >= 8 && b[4] == 0x00 && b[5] == 0x00 && (b[6] == 0x7e || b[6] == 0x7f));
 			if (!is_reset)
 				has_xg_sysex[e.port] = true;
-			// XG Parameter Change: F0 43 1n 4C 08 09 07 mm F7 (Part 10 Mode)
+			// Параметр XG: F0 43 1n 4C 08 09 07 mm F7 (режим партии 10)
 			if (b.size() >= 8 && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07) {
 				if (b[7] == 0x00 && e.time == 0.0)
 					explicit_normal_ch10[e.port] = true;
@@ -258,6 +287,9 @@ void normalize_xg_gs_banks(std::vector<event> &events)
 		}
 	}
 	for (event &e : events) {
+		// Если в файле есть GS Reset, оставляем банки GS без изменений
+		if (has_gs_reset[e.port])
+			continue;
 		auto &b = e.bytes;
 		if (b.empty())
 			continue;
@@ -299,7 +331,7 @@ void song_meta::bar_beat(double sec, int &bar, int &beat, double &bpm) const
 		k++;
 	bpm = tempo[k].bpm;
 	const double tick = double(tempo[k].tick) + std::max(0.0, sec - tempo[k].time) * bpm / 60.0 * ppq;
-	// 拍子の区間ごとに小節を数える
+	// Подсчитываем такты для каждого участка музыкального размера
 	double at = 0;
 	int num = 4, den = 4, bars = 0;
 	for (size_t i = 0; i <= sig.size(); i++) {
@@ -330,7 +362,7 @@ void song_meta::bar_beat(double sec, int &bar, int &beat, double &bpm) const
 std::vector<event> chase(const std::vector<event> &events, double at)
 {
 	std::vector<event> out;
-	// 最後の値だけ送るもの。口 × チャンネル × （CC 0-127、128 = チャンネルプレッシャー、129 = ピッチベンド）
+	// Параметры, для которых отправляется только последнее значение: порт × канал × (CC 0–127, 128 = канальный афтертач, 129 = питч-бенд)
 	struct last { bool set = false; u8 a = 0, b = 0; };
 	std::vector<last> state(size_t(256) * 16 * 130);
 	auto slot = [&](u8 port, int ch, int what) -> last & { return state[(size_t(port) * 16 + size_t(ch)) * 130 + size_t(what)]; };
@@ -344,14 +376,14 @@ std::vector<event> chase(const std::vector<event> &events, double at)
 		const int kind = st & 0xf0, ch = st & 0x0f;
 		if (std::find(ports.begin(), ports.end(), e.port) == ports.end())
 			ports.push_back(e.port);
-		if (st >= 0xf0 || kind == 0xc0) {                 // SysEx・プログラムチェンジ: 順番どおり
+		if (st >= 0xf0 || kind == 0xc0) {                 // SysEx и Program Change: отправляются строго по порядку
 			out.push_back({ 0.0, e.bytes, e.port });
 		} else if (kind == 0xb0 && e.bytes.size() >= 3) {
 			const u8 cc = e.bytes[1];
-			// バンクセレクト・データエントリー・RPN/NRPN は順番に意味がある
+			// Bank Select, Data Entry и RPN/NRPN: важен порядок следования
 			if (cc == 0 || cc == 32 || cc == 6 || cc == 38 || (cc >= 96 && cc <= 101))
 				out.push_back({ 0.0, e.bytes, e.port });
-			else if (cc < 120)                               // チャンネルモード（120-127）は送らない
+			else if (cc < 120)                               // Сообщения Channel Mode (120–127) не отправляем
 				slot(e.port, ch, cc) = { true, e.bytes[2], 0 };
 		} else if (kind == 0xd0 && e.bytes.size() >= 2) {
 			slot(e.port, ch, 128) = { true, e.bytes[1], 0 };
@@ -375,7 +407,7 @@ std::vector<event> chase(const std::vector<event> &events, double at)
 	return out;
 }
 
-// SMF を (秒, バイト列) の並びに開く。format 0/1 の両方に対応する
+// Открывает SMF как последовательность пар (время в секундах, массив байтов). Поддерживает форматы 0 и 1
 bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std::string &err, song_meta *meta)
 {
 	const u8 *d = data;
@@ -392,7 +424,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 		*meta = song_meta{};
 		meta->ppq = div ? div : 480;
 	}
-	// まずは全トラックを (tick, バイト列) で集める
+	// Сначала собираем все треки в виде пар (tick, массив байтов)
 	struct raw { u64 tick; std::vector<u8> bytes; bool tempo; u32 usec; u8 port; };
 	std::vector<raw> all;
 
@@ -406,13 +438,13 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 
 		u64 tick = 0;
 		u8  running = 0;
-		// トラックごとの出し先。`FF 21 01 pp` で決まる。無ければ 0。
-		// 昔の `FF 04`（機器名）でポートを言う流儀もあるが、そちらは見ない。
-		// ポート指定・機器名が無いトラックは、トラック名（`FF 03`）で決める（issue #63）
+		// Порт назначения для каждого трека. Определяется по `FF 21 01 pp`, если нет — используется 0.
+		// В старых файлах порт иногда задавался через `FF 04` (название инструмента), но этот вариант не используется.
+		// Если явного указания порта и имени устройства нет, порт определяется по названию трека (`FF 03`) (issue #63)
 		u8  port = 0;
 		bool explicit_port = false;
 		while (p < end) {
-			u64 delta = 0;                       // 可変長
+			u64 delta = 0;                       // Переменная длина (VLQ)
 			while (p < end) {
 				delta = (delta << 7) | (d[p] & 0x7f);
 				if (!(d[p++] & 0x80)) break;
@@ -421,17 +453,17 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 			if (p >= end) break;
 
 			u8 status = d[p];
-			if (status < 0x80) status = running;  // ランニングステータス
+			if (status < 0x80) status = running;  // Running Status (текущий статус)
 			else p++;
 
-			if (status == 0xff) {                 // メタイベント
+			if (status == 0xff) {                 // Мета-событие
 				const u8 type = d[p++];
 				u64 l = 0;
 				while (p < end) { l = (l << 7) | (d[p] & 0x7f); if (!(d[p++] & 0x80)) break; }
 				if (type == 0x51 && l == 3)
 					all.push_back({ tick, {}, true,
 					                (u32(d[p]) << 16) | (d[p+1] << 8) | d[p+2], 0 });
-				// 拍子（`FF 58 04 nn dd ..`。dd は 2 の何乗か）と曲名（最初のトラックの最初のトラック名）
+				// Музыкальный размер (`FF 58 04 nn dd ..`, где dd — степень двойки) и название трека (первое имя первого трека)
 				if (meta && type == 0x58 && l >= 2 && p + 2 <= end && d[p] && d[p + 1] < 8)
 					meta->sig.push_back({ tick, int(d[p]), 1 << d[p + 1] });
 				if (meta && type == 0x03 && t == 0 && meta->title.empty() && l >= 1 && l <= 128) {
@@ -445,8 +477,8 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 					port = d[p];
 					explicit_port = true;
 				}
-				// **ヤマハのシーケンサー固有のポート指定**（`FF 7F 04 43 00 01 pp`。pp は 0 始まり）。
-				// ヤマハの MU128 などの 3〜4 口の曲がこれで口を言う（issue #63 の 05FINALE）
+				// Фирменное указание порта для секвенсоров Yamaha (`FF 7F 04 43 00 01 pp`, где pp начинается с 0).
+				// Композиции на 3–4 порта для Yamaha MU128 и подобных модулей задают порт таким способом (05FINALE из issue #63)
 				if (type == 0x7f && l == 4 && p + 4 <= end && d[p] == 0x43 && d[p + 1] == 0x00 && d[p + 2] == 0x01) {
 					port = d[p + 3];
 					explicit_port = true;
@@ -457,7 +489,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 						port = u8(tp);
 				}
 				if (type == 0x09 && l >= 1 && l <= 32) {
-					// 機器名で口を言う流儀。「A」〜「D」か「Port 1」〜「Port 4」（大文字小文字は問わない）だけ見る
+					// Вариант задания порта через имя устройства: проверяем только «A»–«D» или «Port 1»–«Port 4» (без учёта регистра)
 					std::string name(d + p, d + std::min(p + size_t(l), end));
 					while (!name.empty() && (name.back() == ' ' || name.back() == 0)) name.pop_back();
 					for (char &c : name) c = char(std::tolower(u8(c)));
@@ -472,7 +504,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				p += size_t(l);
 				continue;
 			}
-			if (status == 0xf0 || status == 0xf7) {   // システムエクスクルーシブ
+			if (status == 0xf0 || status == 0xf7) {   // Системное эксклюзивное сообщение (SysEx)
 				u64 l = 0;
 				while (p < end) { l = (l << 7) | (d[p] & 0x7f); if (!(d[p++] & 0x80)) break; }
 				std::vector<u8> b;
@@ -494,8 +526,8 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 	std::stable_sort(all.begin(), all.end(),
 	                 [](const raw &a, const raw &b) { return a.tick < b.tick; });
 
-	// テンポを追いながら秒に直す
-	double sec = 0.0, us_per_beat = 500000.0;   // 既定は 120 BPM
+	// Пересчитываем тики в секунды с учётом изменений темпа
+	double sec = 0.0, us_per_beat = 500000.0;   // По умолчанию 120 BPM
 	u64 last = 0;
 	if (meta)
 		meta->tempo.push_back({ 0.0, 0, 120.0 });
@@ -520,7 +552,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 	return true;
 }
 
-// ファイルから読んで load_from_memory に渡す（既存の呼び出し側用）
+// Читает данные из файла и передаёт их в load_from_memory (для совместимости с существующим кодом)
 bool load(const std::string &path, std::vector<event> &out, std::string &err, song_meta *meta)
 {
 #ifdef _WIN32
