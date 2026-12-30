@@ -595,28 +595,68 @@ inline ImFont *add_cjk_font(ImFontAtlas *atlas, float px = 16.0f, bool bold = fa
 	return atlas->AddFontDefault();
 }
 
+// Вспомогательная загрузка японского начертания на Windows (Yu Gothic UI / Meiryo / MS Gothic)
+#if defined(_WIN32)
+inline const void *cjk_win_japanese_data(bool bold, size_t &bytes, int &face, float &em)
+{
+	static bool walked[2] = { false, false };
+	static face_bytes kept[2];
+	const int slot = bold ? 1 : 0;
+	if (!walked[slot]) {
+		walked[slot] = true;
+		static const char *const jp_families[] = {
+			"Yu Gothic UI", "Yu Gothic", "Meiryo UI", "Meiryo",
+			"MS UI Gothic", "MS Gothic", "MS PGothic",
+		};
+		const int weight = bold ? FW_BOLD : FW_DONTCARE;
+		for (const char *fam : jp_families) {
+			face_bytes got = cjk_gdi_bytes(fam, weight, bold);
+			if (!got.data.empty()) {
+				kept[slot] = std::move(got);
+				break;
+			}
+		}
+	}
+	bytes = kept[slot].data.size();
+	face = kept[slot].face;
+	em = kept[slot].em;
+	return kept[slot].data.empty() ? nullptr : kept[slot].data.data();
+}
+#endif
+
 // Основной шрифт пользовательского интерфейса (кнопки и окна редактора).
+// Загружает основной шрифт (с кириллицей) и догружает поверх него японские иероглифы (MergeMode),
+// чтобы на любом языке интерфейса одновременно читались и русские, и японские надписи без ромбиков.
 inline ImFont *add_cjk_ui_font(ImFontAtlas *atlas, float px = 16.0f, bool bold = false)
 {
 	ImFont *primary = add_cjk_font(atlas, px, bold);
 	if (!primary)
 		return primary;
-#if !defined(_WIN32) && !defined(__APPLE__)
-	if (cjk_primary_covers_japanese)
+
+	// Если уже выбран японский язык, японские глифы уже загружены в primary
+	if (ui::get_lang() == ui::lang::ja)
 		return primary;
+
 	size_t bytes = 0;
 	int face = 0;
 	float em = 1.0f;
-	const void *extra = cjk_japanese_only_data(bytes, face, em);
-	if (!extra)
-		return primary;
-	ImFontConfig cfg;
-	cfg.FontDataOwnedByAtlas = false;
-	cfg.FontNo = face;
-	cfg.MergeMode = true;
-	cfg.GlyphRanges = ui::show_english() ? cjk_fullwidth_ranges : atlas->GetGlyphRangesJapanese();
-	atlas->AddFontFromMemoryTTF(const_cast<void *>(extra), int(bytes), px, &cfg);
+	const void *extra = nullptr;
+
+#if defined(_WIN32)
+	extra = cjk_win_japanese_data(bold, bytes, face, em);
+#elif !defined(__APPLE__)
+	if (!cjk_primary_covers_japanese)
+		extra = cjk_japanese_only_data(bytes, face, em);
 #endif
+
+	if (extra && bytes > 0) {
+		ImFontConfig cfg;
+		cfg.FontDataOwnedByAtlas = false;
+		cfg.FontNo = face;
+		cfg.MergeMode = true;
+		cfg.GlyphRanges = atlas->GetGlyphRangesJapanese();
+		atlas->AddFontFromMemoryTTF(const_cast<void *>(extra), int(bytes), px, &cfg);
+	}
 	return primary;
 }
 
