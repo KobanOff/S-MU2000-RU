@@ -33,6 +33,8 @@ public:
 	virtual void draw(xg::model &m, const xg_snapshot &ram, bridge &br) = 0;
 	// Вызывается при закрытии (скрытии) окна — например, чтобы остановить ноты, нажатые мышью
 	virtual void hidden(bridge &) {}
+	// Обработка перетаскивания (Drag & Drop) нескольких файлов в окно. Возвращает true, если окно приняло файлы
+	virtual bool on_drop_files(const std::vector<std::string> &) { return false; }
 };
 
 namespace xgui {
