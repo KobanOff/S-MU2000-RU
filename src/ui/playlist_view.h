@@ -1,7 +1,13 @@
 // license:BSD-3-Clause
 //
-// Отдельное окно менеджера плейлистов.
-// Создаёт, переименовывает, удаляет плейлисты и добавляет в них треки через системный Проводник.
+// Отдельное окно менеджера плейлистов в стиле vanBasco's Karaoke Player.
+// Особенности интерфейса и логики:
+//   - Двухпанельная компоновка: слева текущий плейлист, справа встроенный браузер папок и MIDI-файлов.
+//   - Понятные символы на всех кнопках управления ([+], [X], [<], [<<], [>], [>>], [^], [v]).
+//   - Полное автосохранение: любое изменение сразу записывается в файл плейлиста (.m3u8) в папку "Playlists"
+//     рядом с программой и мгновенно синхронизируется с очередью воспроизведения основного плеера.
+//   - Уникальные внутренние идентификаторы (##) для всех кнопок исключают конфликты ID в Dear ImGui.
+
 #ifndef S_MU2000_UI_PLAYLIST_VIEW_H
 #define S_MU2000_UI_PLAYLIST_VIEW_H
 
@@ -21,6 +27,11 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 namespace ui {
 
 class playlist_view : public imgui_view
@@ -33,35 +44,23 @@ public:
 		if (get_lang() == lang::ja)
 			return L"S-MU2000 プレイリスト管理";
 		if (get_lang() == lang::ru)
-			return L"S-MU2000 Менеджер плейлистов";
-		return L"S-MU2000 Playlist Manager";
+			return L"S-MU2000 Плейлисты";
+		return L"S-MU2000 Playlists";
 	}
-	int default_width() const override  { return 620; }
-	int default_height() const override { return 480; }
+	int default_width() const override  { return 820; }
+	int default_height() const override { return 520; }
 
 	void draw(xg::model &, const xg_snapshot &, bridge &br) override
 	{
+		// Первичная инициализация при первом открытии окна
 		if (!m_initialized) {
-			m_mgr_items.clear();
-			m_mgr_sel = -1;
+			init_browser_dir();
 			refresh_saved_playlists();
-			m_initialized = true;
-		}
-
-		// Файлы, выбранные в системном Проводнике
-		std::vector<std::string> picked;
-		if (xgui::take_midi_paths(picked) && !picked.empty()) {
-			for (const std::string &p : picked) {
-				if (playlist::is_playlist(p)) {
-					const std::vector<std::string> inside = playlist::read(p);
-					m_mgr_items.insert(m_mgr_items.end(), inside.begin(), inside.end());
-				} else {
-					m_mgr_items.push_back(p);
-				}
+			if (!m_saved_names.empty()) {
+				m_active_playlist = m_saved_names[0];
+				load_manager_items(br, false);
 			}
-			if (m_mgr_sel < 0 && !m_mgr_items.empty())
-				m_mgr_sel = 0;
-			save_manager_items();
+			m_initialized = true;
 		}
 
 		const ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -75,66 +74,77 @@ public:
 
 		const float fs = ImGui::GetFontSize();
 
-		// ---- Верхняя панель выбора и управления плейлистами
+		// =========================================================================
+		// ВЕРХНЯЯ ПАНЕЛЬ: Выбор плейлиста, создание, переименование, удаление
+		// =========================================================================
 		const std::string active_label = m_active_playlist.empty()
-			? std::string(UI_TEXT(ply_mgr_default, "(Default)"))
+			? std::string("(Нет плейлистов — нажмите [+] Новый)")
 			: m_active_playlist;
 
-		ImGui::SetNextItemWidth(fs * 14.0f);
+		ImGui::SetNextItemWidth(fs * 16.0f);
 		if (ImGui::BeginCombo("##pl_select", active_label.c_str())) {
-			if (ImGui::Selectable(UI_TEXT(ply_mgr_default, "(Default)"), m_active_playlist.empty())) {
-				m_active_playlist.clear();
-				m_mgr_items.clear();
-				m_mgr_sel = -1;
-			}
 			for (const std::string &name : m_saved_names) {
 				const bool sel = (m_active_playlist == name);
 				if (ImGui::Selectable(name.c_str(), sel)) {
 					m_active_playlist = name;
-					load_manager_items();
+					load_manager_items(br, true);
 				}
+				if (sel)
+					ImGui::SetItemDefaultFocus();
 			}
 			ImGui::EndCombo();
 		}
 
 		ImGui::SameLine();
-		if (ImGui::Button(UI_TEXT(ply_mgr_new, "New"))) {
+		if (ImGui::Button("[+] Новый##pl_new")) {
 			m_name_mode = 1;
-			m_name_buf[0] = 0;
+			std::snprintf(m_name_buf, sizeof(m_name_buf), "Мой плейлист");
 			ImGui::OpenPopup("##pl_name_popup");
 		}
-		ImGui::SameLine();
-		if (ImGui::Button(UI_TEXT(ply_mgr_save_as, "Save current as..."))) {
-			m_name_mode = 2;
-			m_name_buf[0] = 0;
-			ImGui::OpenPopup("##pl_name_popup");
-		}
+
 		ImGui::SameLine();
 		ImGui::BeginDisabled(m_active_playlist.empty());
-		if (ImGui::Button(UI_TEXT(ply_mgr_rename, "Rename"))) {
-			m_name_mode = 3;
+		if (ImGui::Button("[*] Переименовать##pl_ren")) {
+			m_name_mode = 2;
 			std::snprintf(m_name_buf, sizeof(m_name_buf), "%s", m_active_playlist.c_str());
 			ImGui::OpenPopup("##pl_name_popup");
 		}
 		ImGui::SameLine();
-		if (ImGui::Button(UI_TEXT(ply_mgr_delete, "Delete"))) {
+		if (ImGui::Button("[X] Удалить##pl_del")) {
 			const std::string old_p = playlist::named_path(m_active_playlist);
 			if (!old_p.empty())
-				std::remove(old_p.c_str());
+				std::filesystem::remove(smu2000::path_from_ansi(old_p));
 			m_active_playlist.clear();
 			m_mgr_items.clear();
 			m_mgr_sel = -1;
 			refresh_saved_playlists();
-			m_mgr_note = UI_TEXT(ply_mgr_deleted, "Playlist deleted.");
+			if (!m_saved_names.empty()) {
+				m_active_playlist = m_saved_names[0];
+				load_manager_items(br, true);
+			} else {
+				sync_to_player(br, false);
+			}
+			m_mgr_note = "Плейлист удалён.";
 		}
 		ImGui::EndDisabled();
 
-		// Всплывающее окошко ввода имени (Новый / Сохранить как / Переименовать)
-		if (ImGui::BeginPopup("##pl_name_popup")) {
-			ImGui::TextUnformatted(UI_TEXT(ply_mgr_enter_name, "Playlist name:"));
-			ImGui::SetNextItemWidth(fs * 16.0f);
+#ifdef _WIN32
+		ImGui::SameLine();
+		if (ImGui::Button("[#] Папка плейлистов##pl_open_dir")) {
+			const std::string pdir = playlist::folder_path();
+			if (!pdir.empty()) {
+				std::wstring wdir = smu2000::path_from_ansi(pdir).wstring();
+				ShellExecuteW(nullptr, L"open", wdir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+			}
+		}
+#endif
+
+		// Всплывающее окно ввода имени плейлиста (Новый / Переименовать)
+		if (ImGui::BeginPopupModal("##pl_name_popup", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+			ImGui::TextUnformatted(m_name_mode == 1 ? "Введите название нового плейлиста:" : "Введите новое название плейлиста:");
+			ImGui::SetNextItemWidth(fs * 18.0f);
 			const bool ok_enter = ImGui::InputText("##pl_name_in", m_name_buf, sizeof(m_name_buf), ImGuiInputTextFlags_EnterReturnsTrue);
-			if (ImGui::Button(UI_TEXT(ply_mgr_ok, "OK")) || ok_enter) {
+			if (ImGui::Button("[OK] Сохранить##pl_popup_ok", ImVec2(fs * 8.5f, 0)) || ok_enter) {
 				const std::string clean = playlist::sanitize_name(m_name_buf);
 				if (!clean.empty()) {
 					const std::string dst = playlist::named_path(clean);
@@ -142,107 +152,199 @@ public:
 						playlist::write(dst, {});
 						m_active_playlist = clean;
 						refresh_saved_playlists();
-						load_manager_items();
-						m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
-					} else if (m_name_mode == 2) {
-						playlist::write(dst, m_mgr_items);
-						m_active_playlist = clean;
-						refresh_saved_playlists();
-						load_manager_items();
-						m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
-					} else if (m_name_mode == 3 && !m_active_playlist.empty()) {
+						load_manager_items(br, true);
+						m_mgr_note = "Создан плейлист: " + clean;
+					} else if (m_name_mode == 2 && !m_active_playlist.empty()) {
 						const std::string src = playlist::named_path(m_active_playlist);
-						if (smu2000::replace_file(src, dst)) {
+						std::error_code ec;
+						std::filesystem::rename(smu2000::path_from_ansi(src), smu2000::path_from_ansi(dst), ec);
+						if (!ec) {
 							m_active_playlist = clean;
 							refresh_saved_playlists();
-							load_manager_items();
-							m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
+							m_mgr_note = "Переименовано в: " + clean;
 						}
 					}
 				}
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
-			if (ImGui::Button(UI_TEXT(ply_mgr_cancel, "Cancel")))
+			if (ImGui::Button("[X] Отмена##pl_popup_cancel", ImVec2(fs * 7.5f, 0)))
 				ImGui::CloseCurrentPopup();
 			ImGui::EndPopup();
 		}
 
 		ImGui::Separator();
+		// =========================================================================
+		// ОСНОВНАЯ РАБОЧАЯ ОБЛАСТЬ В СТИЛЕ VANBASCO (2 колонки + кнопки по центру)
+		// =========================================================================
+		const float status_h = ImGui::GetFrameHeightWithSpacing() * 1.4f;
+		const float avail_w = ImGui::GetContentRegionAvail().x;
+		const float avail_h = ImGui::GetContentRegionAvail().y - status_h;
+		const float center_w = fs * 8.5f;
+		const float side_w = std::max(fs * 10.0f, (avail_w - center_w - ImGui::GetStyle().ItemSpacing.x * 2.0f) * 0.5f);
 
-		// ---- Панель управления списком треков
-		ImGui::Text("%s (%d)", UI_TEXT(ply_mgr_tracks, "Tracks in playlist"), int(m_mgr_items.size()));
-
-		if (xgui::file_dialogs() && xgui::midi_dialog()) {
-			if (ImGui::Button(UI_TEXT(ply_add, "Add files...")))
-				xgui::ask_open_midi();
-			ImGui::SameLine();
+		// -------------------------------------------------------------------------
+		// ЛЕВАЯ КОЛОНКА: Состав текущего плейлиста
+		// -------------------------------------------------------------------------
+		ImGui::BeginGroup();
+		ImGui::Text("Плейлист (%d):", int(m_mgr_items.size()));
+		if (ImGui::BeginChild("##pl_left_list", ImVec2(side_w, avail_h - ImGui::GetFrameHeightWithSpacing()), true)) {
+			for (int i = 0; i < int(m_mgr_items.size()); i++) {
+				ImGui::PushID(i);
+				const std::string fname = smu2000::path_to_ansi(smu2000::path_from_ansi(m_mgr_items[size_t(i)]).filename());
+				char row[512];
+				std::snprintf(row, sizeof(row), "%d. %s", i + 1, fname.c_str());
+				if (ImGui::Selectable(row, m_mgr_sel == i, ImGuiSelectableFlags_AllowDoubleClick)) {
+					m_mgr_sel = i;
+					if (ImGui::IsMouseDoubleClicked(0)) {
+						sync_to_player(br, false);
+						m_play.play(size_t(i), br);
+					}
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("%s\n(Двойной клик — играть сразу)", m_mgr_items[size_t(i)].c_str());
+				ImGui::PopID();
+			}
 		}
+		ImGui::EndChild();
+		ImGui::EndGroup();
 
-		ImGui::BeginDisabled(m_mgr_sel <= 0 || m_mgr_sel >= int(m_mgr_items.size()));
-		if (ImGui::Button(UI_TEXT(ply_mgr_up, "Up"))) {
-			std::swap(m_mgr_items[size_t(m_mgr_sel)], m_mgr_items[size_t(m_mgr_sel - 1)]);
-			m_mgr_sel--;
-			save_manager_items();
-		}
-		ImGui::EndDisabled();
 		ImGui::SameLine();
 
-		ImGui::BeginDisabled(m_mgr_sel < 0 || m_mgr_sel + 1 >= int(m_mgr_items.size()));
-		if (ImGui::Button(UI_TEXT(ply_mgr_down, "Down"))) {
-			std::swap(m_mgr_items[size_t(m_mgr_sel)], m_mgr_items[size_t(m_mgr_sel + 1)]);
-			m_mgr_sel++;
-			save_manager_items();
+		// -------------------------------------------------------------------------
+		// ЦЕНТРАЛЬНАЯ ПАНЕЛЬ: Кнопки перекидывания и сортировки (как в vanBasco)
+		// -------------------------------------------------------------------------
+		ImGui::BeginGroup();
+		ImGui::Dummy(ImVec2(center_w, ImGui::GetFrameHeightWithSpacing() + fs * 1.5f));
+
+		const bool has_browser_file = (m_browser_sel >= 0 && m_browser_sel < int(m_browser_entries.size()) && !m_browser_entries[size_t(m_browser_sel)].is_dir);
+		const bool has_track = (m_mgr_sel >= 0 && m_mgr_sel < int(m_mgr_items.size()));
+
+		// [<] Добавить выделенный файл из проводника справа
+		ImGui::BeginDisabled(!has_browser_file);
+		if (ImGui::Button("[<] Добавить##btn_add_one", ImVec2(center_w, 0))) {
+			add_track_to_playlist(m_browser_entries[size_t(m_browser_sel)].full_path, br);
 		}
 		ImGui::EndDisabled();
-		ImGui::SameLine();
 
-		ImGui::BeginDisabled(m_mgr_sel < 0 || m_mgr_sel >= int(m_mgr_items.size()));
-		if (ImGui::Button(UI_TEXT(ply_mgr_remove, "Remove"))) {
+		// [<<] Добавить все MIDI-файлы из открытой справа папки
+		if (ImGui::Button("[<<] Вся папка##btn_add_all", ImVec2(center_w, 0))) {
+			ensure_active_playlist();
+			int added = 0;
+			for (const auto &entry : m_browser_entries) {
+				if (!entry.is_dir) {
+					m_mgr_items.push_back(entry.full_path);
+					added++;
+				}
+			}
+			if (added > 0) {
+				if (m_mgr_sel < 0)
+					m_mgr_sel = 0;
+				save_manager_items();
+				sync_to_player(br, false);
+				m_mgr_note = "Добавлено файлов из папки: " + std::to_string(added);
+			}
+		}
+
+		ImGui::Dummy(ImVec2(0, fs * 0.6f));
+
+		// [>] Убрать выбранную песню из плейлиста
+		ImGui::BeginDisabled(!has_track);
+		if (ImGui::Button("[>] Убрать##btn_rem_one", ImVec2(center_w, 0))) {
 			m_mgr_items.erase(m_mgr_items.begin() + m_mgr_sel);
 			if (m_mgr_sel >= int(m_mgr_items.size()))
 				m_mgr_sel = int(m_mgr_items.size()) - 1;
 			save_manager_items();
+			sync_to_player(br, false);
+			m_mgr_note = "Композиция удалена из списка.";
 		}
 		ImGui::EndDisabled();
-		ImGui::SameLine();
 
+		// [>>] Очистить весь плейлист
 		ImGui::BeginDisabled(m_mgr_items.empty());
-		if (ImGui::Button(UI_TEXT(ply_clear, "Clear the list"))) {
+		if (ImGui::Button("[>>] Очистить##btn_rem_all", ImVec2(center_w, 0))) {
 			m_mgr_items.clear();
 			m_mgr_sel = -1;
 			save_manager_items();
+			sync_to_player(br, false);
+			m_mgr_note = "Плейлист очищен.";
 		}
 		ImGui::EndDisabled();
 
-		const float bottom_h = ImGui::GetFrameHeightWithSpacing() * 1.8f;
+		ImGui::Dummy(ImVec2(0, fs * 0.8f));
 
-		// ---- Список композиций в плейлисте
-		ImGui::BeginChild("##pl_list", ImVec2(0, -bottom_h), true);
-		for (int i = 0; i < int(m_mgr_items.size()); i++) {
-			ImGui::PushID(i);
-			const std::string fname = smu2000::path_to_ansi(smu2000::path_from_ansi(m_mgr_items[size_t(i)]).filename());
-			char row[512];
-			std::snprintf(row, sizeof(row), "%d. %s", i + 1, fname.c_str());
-			if (ImGui::Selectable(row, m_mgr_sel == i))
-				m_mgr_sel = i;
-			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("%s", m_mgr_items[size_t(i)].c_str());
-			ImGui::PopID();
+		// [^] Поднять песню выше в списке
+		ImGui::BeginDisabled(!has_track || m_mgr_sel == 0);
+		if (ImGui::Button("[^] Вверх##btn_move_up", ImVec2(center_w, 0))) {
+			std::swap(m_mgr_items[size_t(m_mgr_sel)], m_mgr_items[size_t(m_mgr_sel - 1)]);
+			m_mgr_sel--;
+			save_manager_items();
+			sync_to_player(br, false);
+		}
+		ImGui::EndDisabled();
+
+		// [v] Опустить песню ниже в списке
+		ImGui::BeginDisabled(!has_track || m_mgr_sel + 1 >= int(m_mgr_items.size()));
+		if (ImGui::Button("[v] Вниз##btn_move_dn", ImVec2(center_w, 0))) {
+			std::swap(m_mgr_items[size_t(m_mgr_sel)], m_mgr_items[size_t(m_mgr_sel + 1)]);
+			m_mgr_sel++;
+			save_manager_items();
+			sync_to_player(br, false);
+		}
+		ImGui::EndDisabled();
+
+		ImGui::EndGroup();
+
+		ImGui::SameLine();
+
+		// -------------------------------------------------------------------------
+		// ПРАВАЯ КОЛОНКА: Встроенный проводник по папкам и MIDI-файлам диска
+		// -------------------------------------------------------------------------
+		ImGui::BeginGroup();
+		ImGui::Text("Папка: %s", m_browser_dir.empty() ? "Диски компьютера" : m_browser_dir.c_str());
+
+		if (ImGui::BeginChild("##pl_right_browser", ImVec2(side_w, avail_h - ImGui::GetFrameHeightWithSpacing()), true)) {
+			// Пункт возврата на уровень вверх ("..")
+			if (!m_browser_dir.empty()) {
+				if (ImGui::Selectable("[..] Назад (на уровень выше)##dir_up", false, ImGuiSelectableFlags_AllowDoubleClick)) {
+					if (ImGui::IsMouseDoubleClicked(0)) {
+						navigate_up();
+					}
+				}
+			}
+
+			for (int i = 0; i < int(m_browser_entries.size()); i++) {
+				ImGui::PushID(i);
+				const auto &entry = m_browser_entries[size_t(i)];
+				std::string label = entry.is_dir
+					? ("[Папка] " + entry.display_name)
+					: ("[MIDI]  " + entry.display_name);
+
+				if (ImGui::Selectable(label.c_str(), m_browser_sel == i, ImGuiSelectableFlags_AllowDoubleClick)) {
+					m_browser_sel = i;
+					if (ImGui::IsMouseDoubleClicked(0)) {
+						if (entry.is_dir) {
+							open_browser_dir(entry.full_path);
+							ImGui::PopID();
+							break;
+						} else {
+							add_track_to_playlist(entry.full_path, br);
+						}
+					}
+				}
+				ImGui::PopID();
+			}
 		}
 		ImGui::EndChild();
+		ImGui::EndGroup();
 
-		// ---- Нижняя панель: загрузка в плеер и сохранение
+		// =========================================================================
+		// НИЖНЯЯ СТРОКА СОСТОЯНИЯ И КНОПКА ЗАПУСКА ВОСПРОИЗВЕДЕНИЯ
+		// =========================================================================
 		ImGui::BeginDisabled(m_mgr_items.empty());
-		if (ImGui::Button(UI_TEXT(ply_mgr_load_player, "Load into player"))) {
-			m_play.clear();
-			for (const std::string &p : m_mgr_items) {
-				std::string err;
-				m_play.add(p, err, nullptr);
-			}
-			if (!m_play.playing() && !m_play.list().empty())
-				m_play.play(0, br);
-			m_mgr_note = UI_TEXT(ply_mgr_saved, "Playlist saved.");
+		if (ImGui::Button("[>] Играть плейлист##btn_play_now")) {
+			sync_to_player(br, true);
+			m_mgr_note = "Воспроизведение запущено.";
 		}
 		ImGui::EndDisabled();
 
@@ -255,6 +357,47 @@ public:
 	}
 
 private:
+	struct browser_item {
+		std::string display_name;
+		std::string full_path;
+		bool is_dir = false;
+	};
+
+	// Если ни один плейлист ещё не создан — автоматически создаёт "Мой плейлист"
+	void ensure_active_playlist()
+	{
+		if (!m_active_playlist.empty())
+			return;
+		m_active_playlist = "Мой плейлист";
+		playlist::write(playlist::named_path(m_active_playlist), m_mgr_items);
+		refresh_saved_playlists();
+	}
+
+	// Добавляет одну песню в текущий плейлист, сохраняет на диск и обновляет плеер
+	void add_track_to_playlist(const std::string &path, bridge &br)
+	{
+		ensure_active_playlist();
+		m_mgr_items.push_back(path);
+		m_mgr_sel = int(m_mgr_items.size()) - 1;
+		save_manager_items();
+		sync_to_player(br, false);
+		const std::string fname = smu2000::path_to_ansi(smu2000::path_from_ansi(path).filename());
+		m_mgr_note = "Добавлено: " + fname;
+	}
+
+	// Передаёт актуальный список песен из менеджера в основной плеер
+	void sync_to_player(bridge &br, bool start_playing)
+	{
+		m_play.clear();
+		for (const std::string &p : m_mgr_items) {
+			std::string err;
+			m_play.add(p, err, nullptr);
+		}
+		if (start_playing && !m_play.list().empty())
+			m_play.play(0, br);
+	}
+
+	// Обновляет список имён сохранённых плейлистов из папки Playlists
 	void refresh_saved_playlists()
 	{
 		m_saved_names = playlist::list_saved();
@@ -264,7 +407,8 @@ private:
 		}
 	}
 
-	void load_manager_items()
+	// Загружает песни выбранного плейлиста из файла на диске
+	void load_manager_items(bridge &br, bool sync_player)
 	{
 		m_mgr_items.clear();
 		m_mgr_sel = -1;
@@ -275,8 +419,11 @@ private:
 		}
 		if (!m_mgr_items.empty())
 			m_mgr_sel = 0;
+		if (sync_player)
+			sync_to_player(br, false);
 	}
 
+	// Автоматически сохраняет текущий список песен на диск
 	void save_manager_items()
 	{
 		if (m_active_playlist.empty())
@@ -284,6 +431,77 @@ private:
 		const std::string p = playlist::named_path(m_active_playlist);
 		if (!p.empty())
 			playlist::write(p, m_mgr_items);
+	}
+
+	// Инициализирует встроенный браузер файлов (открывает папку рядом с программой)
+	void init_browser_dir()
+	{
+		std::string start = playlist::exe_dir();
+		if (start.empty())
+			start = "C:\\";
+		open_browser_dir(start);
+	}
+
+	// Открывает указанную папку во встроенном браузере и считывает подпапки и MIDI-файлы
+	void open_browser_dir(const std::string &dir_path)
+	{
+		m_browser_entries.clear();
+		m_browser_sel = -1;
+		m_browser_dir = dir_path;
+
+		std::error_code ec;
+		std::filesystem::path p = smu2000::path_from_ansi(dir_path);
+		if (!std::filesystem::exists(p, ec) || !std::filesystem::is_directory(p, ec))
+			return;
+
+		std::vector<browser_item> dirs;
+		std::vector<browser_item> files;
+
+		for (const auto &entry : std::filesystem::directory_iterator(p, std::filesystem::directory_options::skip_permission_denied, ec)) {
+			std::string full = smu2000::path_to_ansi(entry.path());
+			std::string name = smu2000::path_to_ansi(entry.path().filename());
+			if (name.empty() || name[0] == '.')
+				continue;
+
+			if (entry.is_directory(ec)) {
+				dirs.push_back({ name, full, true });
+			} else if (entry.is_regular_file(ec) && (playlist::is_midi_file(name) || playlist::is_playlist(name))) {
+				files.push_back({ name, full, false });
+			}
+		}
+
+		auto by_name = [](const browser_item &a, const browser_item &b) { return a.display_name < b.display_name; };
+		std::sort(dirs.begin(), dirs.end(), by_name);
+		std::sort(files.begin(), files.end(), by_name);
+
+		m_browser_entries.insert(m_browser_entries.end(), dirs.begin(), dirs.end());
+		m_browser_entries.insert(m_browser_entries.end(), files.begin(), files.end());
+	}
+
+	// Переходит на уровень выше в проводнике (или показывает список дисков C:, D:...)
+	void navigate_up()
+	{
+		std::filesystem::path p = smu2000::path_from_ansi(m_browser_dir);
+		std::filesystem::path parent = p.parent_path();
+		if (parent.empty() || parent == p) {
+			// Показываем корневые диски Windows
+			m_browser_dir.clear();
+			m_browser_entries.clear();
+			m_browser_sel = -1;
+#ifdef _WIN32
+			DWORD mask = GetLogicalDrives();
+			for (int i = 0; i < 26; i++) {
+				if (mask & (1 << i)) {
+					std::string drv;
+					drv.push_back(char('A' + i));
+					drv += ":\\";
+					m_browser_entries.push_back({ drv, drv, true });
+				}
+			}
+#endif
+			return;
+		}
+		open_browser_dir(smu2000::path_to_ansi(parent));
 	}
 
 	player &m_play;
@@ -295,6 +513,11 @@ private:
 	int m_name_mode = 0;
 	char m_name_buf[256] = {};
 	std::string m_mgr_note;
+
+	// Переменные встроенного проводника папок (правая панель)
+	std::string m_browser_dir;
+	std::vector<browser_item> m_browser_entries;
+	int m_browser_sel = -1;
 };
 
 } // namespace ui
