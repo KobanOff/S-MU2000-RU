@@ -514,15 +514,23 @@ private:
 		std::vector<browser_item> dirs;
 		std::vector<browser_item> files;
 
-		for (const auto &entry : std::filesystem::directory_iterator(p, std::filesystem::directory_options::skip_permission_denied, ec)) {
+		for (auto it = std::filesystem::directory_iterator(p, std::filesystem::directory_options::skip_permission_denied, ec);
+		     !ec && it != std::filesystem::directory_iterator();
+		     it.increment(ec)) {
+			if (ec) {
+				ec.clear();
+				continue;
+			}
+			const auto &entry = *it;
 			std::string full = playlist::to_utf8(entry.path());
 			std::string name = playlist::to_utf8(entry.path().filename());
 			if (name.empty() || name[0] == '.')
 				continue;
 
-			if (entry.is_directory(ec)) {
+			std::error_code item_ec;
+			if (entry.is_directory(item_ec)) {
 				dirs.push_back({ name, full, true });
-			} else if (entry.is_regular_file(ec) && (playlist::is_midi_file(name) || playlist::is_playlist(name))) {
+			} else if (!item_ec && entry.is_regular_file(item_ec) && (playlist::is_midi_file(name) || playlist::is_playlist(name))) {
 				files.push_back({ name, full, false });
 			}
 		}
