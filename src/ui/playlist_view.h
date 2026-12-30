@@ -3,10 +3,11 @@
 // Отдельное окно менеджера плейлистов в стиле vanBasco's Karaoke Player.
 // Особенности интерфейса и логики:
 //   - Двухпанельная компоновка: слева текущий плейлист, справа встроенный браузер папок и MIDI-файлов.
-//   - Понятные символы на всех кнопках управления ([+], [X], [<], [<<], [>], [>>], [^], [v]).
+//   - Полная поддержка кириллицы (UTF-8) в названиях песен, папок и именах файлов плейлистов.
+//   - Кнопка быстрого перехода к списку дисков ([Диски]) и запоминание последней открытой папки.
+//   - Понятные символы на всех кнопках управления ([+], [*], [X], [<], [<<], [>], [>>], [^], [v]).
 //   - Полное автосохранение: любое изменение сразу записывается в файл плейлиста (.m3u8) в папку "Playlists"
 //     рядом с программой и мгновенно синхронизируется с очередью воспроизведения основного плеера.
-//   - Уникальные внутренние идентификаторы (##) для всех кнопок исключают конфликты ID в Dear ImGui.
 
 #ifndef S_MU2000_UI_PLAYLIST_VIEW_H
 #define S_MU2000_UI_PLAYLIST_VIEW_H
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -47,8 +49,8 @@ public:
 			return L"S-MU2000 Плейлисты";
 		return L"S-MU2000 Playlists";
 	}
-	int default_width() const override  { return 820; }
-	int default_height() const override { return 520; }
+	int default_width() const override  { return 840; }
+	int default_height() const override { return 540; }
 
 	void draw(xg::model &, const xg_snapshot &, bridge &br) override
 	{
@@ -112,8 +114,10 @@ public:
 		ImGui::SameLine();
 		if (ImGui::Button("[X] Удалить##pl_del")) {
 			const std::string old_p = playlist::named_path(m_active_playlist);
-			if (!old_p.empty())
-				std::filesystem::remove(smu2000::path_from_ansi(old_p));
+			if (!old_p.empty()) {
+				std::error_code ec;
+				std::filesystem::remove(playlist::from_utf8(old_p), ec);
+			}
 			m_active_playlist.clear();
 			m_mgr_items.clear();
 			m_mgr_sel = -1;
@@ -133,7 +137,7 @@ public:
 		if (ImGui::Button("[#] Папка плейлистов##pl_open_dir")) {
 			const std::string pdir = playlist::folder_path();
 			if (!pdir.empty()) {
-				std::wstring wdir = smu2000::path_from_ansi(pdir).wstring();
+				std::wstring wdir = playlist::from_utf8(pdir).wstring();
 				ShellExecuteW(nullptr, L"open", wdir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 			}
 		}
@@ -157,7 +161,7 @@ public:
 					} else if (m_name_mode == 2 && !m_active_playlist.empty()) {
 						const std::string src = playlist::named_path(m_active_playlist);
 						std::error_code ec;
-						std::filesystem::rename(smu2000::path_from_ansi(src), smu2000::path_from_ansi(dst), ec);
+						std::filesystem::rename(playlist::from_utf8(src), playlist::from_utf8(dst), ec);
 						if (!ec) {
 							m_active_playlist = clean;
 							refresh_saved_playlists();
@@ -191,7 +195,7 @@ public:
 		if (ImGui::BeginChild("##pl_left_list", ImVec2(side_w, avail_h - ImGui::GetFrameHeightWithSpacing()), true)) {
 			for (int i = 0; i < int(m_mgr_items.size()); i++) {
 				ImGui::PushID(i);
-				const std::string fname = smu2000::path_to_ansi(smu2000::path_from_ansi(m_mgr_items[size_t(i)]).filename());
+				const std::string fname = playlist::to_utf8(playlist::from_utf8(m_mgr_items[size_t(i)]).filename());
 				char row[512];
 				std::snprintf(row, sizeof(row), "%d. %s", i + 1, fname.c_str());
 				if (ImGui::Selectable(row, m_mgr_sel == i, ImGuiSelectableFlags_AllowDoubleClick)) {
@@ -301,6 +305,10 @@ public:
 		// ПРАВАЯ КОЛОНКА: Встроенный проводник по папкам и MIDI-файлам диска
 		// -------------------------------------------------------------------------
 		ImGui::BeginGroup();
+		if (ImGui::SmallButton("[Диски]##btn_drives")) {
+			show_drives();
+		}
+		ImGui::SameLine();
 		ImGui::Text("Папка: %s", m_browser_dir.empty() ? "Диски компьютера" : m_browser_dir.c_str());
 
 		if (ImGui::BeginChild("##pl_right_browser", ImVec2(side_w, avail_h - ImGui::GetFrameHeightWithSpacing()), true)) {
@@ -381,17 +389,19 @@ private:
 		m_mgr_sel = int(m_mgr_items.size()) - 1;
 		save_manager_items();
 		sync_to_player(br, false);
-		const std::string fname = smu2000::path_to_ansi(smu2000::path_from_ansi(path).filename());
+		const std::string fname = playlist::to_utf8(playlist::from_utf8(path).filename());
 		m_mgr_note = "Добавлено: " + fname;
 	}
 
 	// Передаёт актуальный список песен из менеджера в основной плеер
+	// (конвертируя пути из UTF-8 в системную кодировку плеера)
 	void sync_to_player(bridge &br, bool start_playing)
 	{
 		m_play.clear();
 		for (const std::string &p : m_mgr_items) {
 			std::string err;
-			m_play.add(p, err, nullptr);
+			const std::string sys_path = smu2000::path_to_ansi(playlist::from_utf8(p));
+			m_play.add(sys_path, err, nullptr);
 		}
 		if (start_playing && !m_play.list().empty())
 			m_play.play(0, br);
@@ -433,24 +443,71 @@ private:
 			playlist::write(p, m_mgr_items);
 	}
 
-	// Инициализирует встроенный браузер файлов (открывает папку рядом с программой)
-	void init_browser_dir()
+	// Путь к файлу, где запоминается последняя открытая папка с музыкой
+	std::string last_dir_file() const
 	{
-		std::string start = playlist::exe_dir();
-		if (start.empty())
-			start = "C:\\";
-		open_browser_dir(start);
+		const std::string dir = playlist::folder_path();
+		return dir.empty() ? std::string() : playlist::to_utf8(playlist::from_utf8(dir) / "last_dir.txt");
 	}
 
-	// Открывает указанную папку во встроенном браузере и считывает подпапки и MIDI-файлы
+	// Инициализирует встроенный браузер файлов (восстанавливает последнюю папку или открывает диски)
+	void init_browser_dir()
+	{
+		const std::string lf = last_dir_file();
+		if (!lf.empty()) {
+			std::ifstream in(playlist::from_utf8(lf), std::ios::binary);
+			std::string saved_dir;
+			if (in.is_open() && std::getline(in, saved_dir)) {
+				while (!saved_dir.empty() && (saved_dir.back() == '\r' || saved_dir.back() == '\n'))
+					saved_dir.pop_back();
+				std::error_code ec;
+				if (!saved_dir.empty() && std::filesystem::exists(playlist::from_utf8(saved_dir), ec)) {
+					open_browser_dir(saved_dir);
+					return;
+				}
+			}
+		}
+		show_drives();
+	}
+
+	// Показывает список всех логических дисков компьютера (C:\, D:\, M:\...)
+	void show_drives()
+	{
+		m_browser_dir.clear();
+		m_browser_entries.clear();
+		m_browser_sel = -1;
+#ifdef _WIN32
+		DWORD mask = GetLogicalDrives();
+		for (int i = 0; i < 26; i++) {
+			if (mask & (1 << i)) {
+				std::string drv;
+				drv.push_back(char('A' + i));
+				drv += ":\\";
+				m_browser_entries.push_back({ drv, drv, true });
+			}
+		}
+#else
+		open_browser_dir("/");
+#endif
+	}
+
+	// Открывает указанную папку во встроенном браузере и запоминает её
 	void open_browser_dir(const std::string &dir_path)
 	{
 		m_browser_entries.clear();
 		m_browser_sel = -1;
 		m_browser_dir = dir_path;
 
+		// Сохраняем путь к последней открытой папке
+		const std::string lf = last_dir_file();
+		if (!lf.empty()) {
+			std::ofstream out(playlist::from_utf8(lf), std::ios::binary | std::ios::trunc);
+			if (out.is_open())
+				out << dir_path;
+		}
+
 		std::error_code ec;
-		std::filesystem::path p = smu2000::path_from_ansi(dir_path);
+		std::filesystem::path p = playlist::from_utf8(dir_path);
 		if (!std::filesystem::exists(p, ec) || !std::filesystem::is_directory(p, ec))
 			return;
 
@@ -458,8 +515,8 @@ private:
 		std::vector<browser_item> files;
 
 		for (const auto &entry : std::filesystem::directory_iterator(p, std::filesystem::directory_options::skip_permission_denied, ec)) {
-			std::string full = smu2000::path_to_ansi(entry.path());
-			std::string name = smu2000::path_to_ansi(entry.path().filename());
+			std::string full = playlist::to_utf8(entry.path());
+			std::string name = playlist::to_utf8(entry.path().filename());
 			if (name.empty() || name[0] == '.')
 				continue;
 
@@ -478,30 +535,16 @@ private:
 		m_browser_entries.insert(m_browser_entries.end(), files.begin(), files.end());
 	}
 
-	// Переходит на уровень выше в проводнике (или показывает список дисков C:, D:...)
+	// Переходит на уровень выше в проводнике (или показывает список дисков)
 	void navigate_up()
 	{
-		std::filesystem::path p = smu2000::path_from_ansi(m_browser_dir);
+		std::filesystem::path p = playlist::from_utf8(m_browser_dir);
 		std::filesystem::path parent = p.parent_path();
 		if (parent.empty() || parent == p) {
-			// Показываем корневые диски Windows
-			m_browser_dir.clear();
-			m_browser_entries.clear();
-			m_browser_sel = -1;
-#ifdef _WIN32
-			DWORD mask = GetLogicalDrives();
-			for (int i = 0; i < 26; i++) {
-				if (mask & (1 << i)) {
-					std::string drv;
-					drv.push_back(char('A' + i));
-					drv += ":\\";
-					m_browser_entries.push_back({ drv, drv, true });
-				}
-			}
-#endif
+			show_drives();
 			return;
 		}
-		open_browser_dir(smu2000::path_to_ansi(parent));
+		open_browser_dir(playlist::to_utf8(parent));
 	}
 
 	player &m_play;
