@@ -258,10 +258,10 @@ std::string detect_format(const std::vector<event> &events)
 	return "GM";
 }
 
-// Удерживает 10-й канал (индекс 9) на стандартных ударных XG (MSB 127, LSB 0), если MIDI-файл
-// отправляет не-ударный Bank Select или Part Mode = Normal без явного запроса мелодического тембра XG,
-// а также нормализует неподдерживаемые банки GS MSB (1..63) на мелодических каналах
-// при отсутствии GS Reset, чтобы инструменты не пропадали в тихие банки XG посреди композиции.
+// Если в файле отсутствует GS Reset: удерживает 10-й канал (индекс 9) на стандартных ударных XG (MSB 127, LSB 0),
+// если файл отправляет не-ударный Bank Select или Part Mode = Normal без явного запроса мелодического тембра XG,
+// а также нормализует неподдерживаемые банки GS MSB (1..63) на мелодических каналах в банк 0,
+// чтобы инструменты не пропадали в тихие банки XG посреди композиции
 void normalize_xg_gs_banks(std::vector<event> &events)
 {
 	bool explicit_normal_ch10[256] = {};
@@ -293,7 +293,7 @@ void normalize_xg_gs_banks(std::vector<event> &events)
 		auto &b = e.bytes;
 		if (b.empty())
 			continue;
-		// Keep Part 10 in Drum1 mode if a mid-song SysEx tries to switch it to Normal
+		// Удерживаем партию 10 в режиме Drum1, если SysEx посреди трека пытается переключить её в Normal
 		if (!explicit_normal_ch10[e.port] && b.size() >= 8 &&
 		    b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
 		    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
@@ -305,12 +305,12 @@ void normalize_xg_gs_banks(std::vector<event> &events)
 			const u8 cc = b[1];
 			if (ch == 9 && !explicit_normal_ch10[e.port]) {
 				if (cc == 0x00 && b[2] != 0x7f && b[2] != 0x7e) {
-					b[2] = 0x7f; // Standard XG Drum MSB
+					b[2] = 0x7f; // Стандартный MSB ударных XG
 				} else if (cc == 0x20 && b[2] != 0x00) {
-					b[2] = 0x00; // Standard Drum LSB
+					b[2] = 0x00; // Стандартный LSB ударных
 				}
 			} else if (ch != 9 && !has_xg_sysex[e.port]) {
-				// Normalize GS variation Bank Select MSB (1..63) to standard bank 0
+				// Нормализуем вариационный Bank Select MSB (1..63) GS в стандартный банк 0
 				if (cc == 0x00 && b[2] >= 1 && b[2] <= 63) {
 					b[2] = 0x00;
 				}
