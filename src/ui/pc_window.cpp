@@ -177,8 +177,7 @@ bool pc_window::create(HINSTANCE inst, std::string &err)
 		return false;
 	}
 	SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, LONG_PTR(this));
-	if (s_drop)
-		DragAcceptFiles(m_hwnd, TRUE);
+	DragAcceptFiles(m_hwnd, TRUE);
 
 	if (!create_device(err)) {
 		destroy();
@@ -356,13 +355,23 @@ LRESULT CALLBACK pc_window::proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 		ShowWindow(h, SW_HIDE);              // 消さずに隠す
 		return 0;
 	case WM_DROPFILES: {
-		// 落とされたファイルの 1 つ目だけを渡す
+		// Собираем все перетащенные файлы (для плейлиста — весь список, для остальных окон — первый файл)
 		const HDROP drop = HDROP(wp);
-		wchar_t path[MAX_PATH * 4] = {};
-		const bool got = DragQueryFileW(drop, 0, path, UINT(std::size(path))) > 0;
+		const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+		std::vector<std::string> paths;
+		paths.reserve(count);
+		for (UINT i = 0; i < count; ++i) {
+			wchar_t path[MAX_PATH * 4] = {};
+			if (DragQueryFileW(drop, i, path, UINT(std::size(path))) > 0)
+				paths.push_back(to_utf8(path));
+		}
 		DragFinish(drop);
-		if (got && s_drop)
-			s_drop(to_utf8(path));
+		if (!paths.empty()) {
+			if (self && self->m_view && self->m_view->on_drop_files(paths))
+				return 0;
+			if (s_drop)
+				s_drop(paths[0]);
+		}
 		return 0;
 	}
 	}
