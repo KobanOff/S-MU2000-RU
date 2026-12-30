@@ -1,9 +1,10 @@
 // license:BSD-3-Clause
 //
-// Запись и чтение списка композиций MIDI-плеера (issue #211). Формат M3U (обычный текст по одному файлу
-// на строку, понятный другим плеерам). Кодировка UTF-8, заголовок "#EXTM3U". Строки, начинающиеся с #,
-// пропускаются. Относительные пути читаются от папки, где лежит файл плейлиста. GUI сохраняет текущий
-// список в playlist.m3u в папке настроек при каждом изменении и загружает его обратно при запуске.
+// Модуль работы с файлами плейлистов формата M3U / M3U8 (кодировка UTF-8).
+// Отвечает за:
+//   - определение папки хранения плейлистов (папка "Playlists" рядом с .exe программы);
+//   - поиск всех сохранённых плейлистов;
+//   - чтение и запись списков треков с полной поддержкой русских букв в именах и путях.
 
 #ifndef S_MU2000_UI_PLAYLIST_H
 #define S_MU2000_UI_PLAYLIST_H
@@ -14,30 +15,55 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace ui::playlist {
 
-// Путь к файлу playlist.m3u в папке настроек (пустая строка, если папку не удалось создать)
+// Возвращает путь к папке, в которой запущен исполняемый файл (.exe) программы.
+// Используется, чтобы плейлисты всегда лежали рядом с программой, независимо от того,
+// откуда был запущен ярлык.
+inline std::string exe_dir()
+{
+#ifdef _WIN32
+	wchar_t buf[MAX_PATH] = {};
+	DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+	if (len > 0 && len < MAX_PATH) {
+		std::filesystem::path p(buf);
+		return smu2000::path_to_ansi(p.parent_path());
+	}
+#endif
+	return smu2000::ensure_config_dir();
+}
+
+// Путь к стандартному плейлисту (используется основным окном плеера для автосохранения текущей очереди).
 inline std::string default_path()
 {
 	const std::string base = smu2000::ensure_config_dir();
 	return base.empty() ? std::string() : smu2000::join(base, "playlist.m3u");
 }
 
-// Папка для пользовательских сохранённых плейлистов (playlists/)
+// Возвращает путь к папке "Playlists" рядом с программой.
+// Если папки ещё нет — автоматически создаёт её.
 inline std::string folder_path()
 {
-	const std::string base = smu2000::ensure_config_dir();
+	std::string base = exe_dir();
+	if (base.empty())
+		base = smu2000::ensure_config_dir();
 	if (base.empty())
 		return std::string();
-	const std::string dir = smu2000::join(base, "playlists");
+	const std::string dir = smu2000::join(base, "Playlists");
 	smu2000::ensure_dir(dir);
 	return dir;
 }
 
-// Замена символов, недопустимых в имени файла, на '_'
+// Очищает название плейлиста от символов, запрещённых в именах файлов Windows (\ / : * ? " < > |).
 inline std::string sanitize_name(const std::string &raw)
 {
 	std::string out;
@@ -56,7 +82,7 @@ inline std::string sanitize_name(const std::string &raw)
 	return out;
 }
 
-// Формирование полного пути к файлу плейлиста (.m3u8) по его имени
+// Формирует полный путь к файлу плейлиста (.m3u8) по его названию.
 inline std::string named_path(const std::string &name)
 {
 	const std::string dir = folder_path();
@@ -66,7 +92,7 @@ inline std::string named_path(const std::string &name)
 	return smu2000::join(dir, clean + ".m3u8");
 }
 
-// Проверка расширения .m3u / .m3u8 (без учёта регистра) 
+// Проверяет, является ли файл плейлистом (.m3u или .m3u8, без учёта регистра букв).
 inline bool is_playlist(const std::string &path)
 {
 	const auto ends = [&](const char *ext) {
@@ -85,7 +111,26 @@ inline bool is_playlist(const std::string &path)
 	return ends(".m3u") || ends(".m3u8");
 }
 
-// Список имён сохранённых плейлистов (без расширения, по алфавиту) 
+// Проверяет, является ли файл поддерживаемой MIDI-композицией (.mid, .midi, .kar, .smf, .rmi).
+inline bool is_midi_file(const std::string &path)
+{
+	const auto ends = [&](const char *ext) {
+		const size_t n = std::char_traits<char>::length(ext);
+		if (path.size() < n)
+			return false;
+		for (size_t i = 0; i < n; i++) {
+			char c = path[path.size() - n + i];
+			if (c >= 'A' && c <= 'Z')
+				c = char(c - 'A' + 'a');
+			if (c != ext[i])
+				return false;
+		}
+		return true;
+	};
+	return ends(".mid") || ends(".midi") || ends(".kar") || ends(".smf") || ends(".rmi");
+}
+
+// Сканирует папку "Playlists" и возвращает отсортированный по алфавиту список имён плейлистов (без расширения).
 inline std::vector<std::string> list_saved()
 {
 	std::vector<std::string> names;
@@ -102,21 +147,18 @@ inline std::vector<std::string> list_saved()
 	return names;
 }
 
-// Чтение плейлиста. Возвращает список путей к файлам (пустой список, если файл не удалось прочитать) 
+// Читает список путей к композициям из файла плейлиста.
+// Использует std::filesystem::path для корректной работы с кириллицей в Windows.
 inline std::vector<std::string> read(const std::string &path)
 {
 	std::vector<std::string> out;
-	std::FILE *f = std::fopen(path.c_str(), "rb");
-	if (!f)
+	std::ifstream in(smu2000::path_from_ansi(path), std::ios::binary);
+	if (!in.is_open())
 		return out;
-	std::string text;
-	char buf[8192];
-	size_t n;
-	while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < (8u << 20))
-		text.append(buf, n);
-	std::fclose(f);
-	if (text.size() >= 3 && u8(text[0]) == 0xef && u8(text[1]) == 0xbb && u8(text[2]) == 0xbf)
-		text.erase(0, 3);                       // Метка порядка байтов (BOM) для UTF-8
+	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	// Удаляем маркер UTF-8 BOM, если он есть в начале файла
+	if (text.size() >= 3 && (unsigned char)text[0] == 0xef && (unsigned char)text[1] == 0xbb && (unsigned char)text[2] == 0xbf)
+		text.erase(0, 3);
 	const size_t slash = path.find_last_of("/\\");
 	const std::string dir = slash == std::string::npos ? std::string() : path.substr(0, slash);
 	size_t at = 0;
@@ -132,33 +174,30 @@ inline std::vector<std::string> read(const std::string &path)
 		while (lead < line.size() && (line[lead] == ' ' || line[lead] == '\t'))
 			lead++;
 		line.erase(0, lead);
+		// Пропускаем пустые строки и строки комментариев (#EXTM3U и т.п.)
 		if (line.empty() || line[0] == '#')
 			continue;
-		// Если путь не является абсолютным (/…, C:\…, \\…), считаем его относительно папки, где лежит файл плейлиста
+		// Если путь относительный — дополняем его папкой самого плейлиста
 		const bool absolute = line[0] == '/' || line[0] == '\\' || (line.size() > 2 && line[1] == ':');
 		out.push_back(absolute || dir.empty() ? line : smu2000::join(dir, line));
 	}
 	return out;
 }
 
-// Запись плейлиста в файл. Возвращает true при успехе
+// Сохраняет список треков в файл плейлиста в формате UTF-8 (#EXTM3U).
+// Возвращает true при успешной записи.
 inline bool write(const std::string &path, const std::vector<std::string> &paths)
 {
 	std::string text = "#EXTM3U\n";
 	for (const std::string &p : paths)
 		if (!p.empty())
 			text += p + "\n";
-	const std::string tmp = path + ".tmp";
-	std::FILE *f = std::fopen(tmp.c_str(), "wb");
-	if (!f)
+	const std::filesystem::path fp = smu2000::path_from_ansi(path);
+	std::ofstream out(fp, std::ios::binary | std::ios::trunc);
+	if (!out.is_open())
 		return false;
-	const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-	if (std::fclose(f) != 0 || !ok) {
-		std::remove(tmp.c_str());
-		return false;
-	}
-	std::remove(path.c_str());
-	return std::rename(tmp.c_str(), path.c_str()) == 0;
+	out.write(text.data(), std::streamsize(text.size()));
+	return out.good();
 }
 
 } // namespace ui::playlist
