@@ -289,10 +289,11 @@ inline bool font_file_readable(const std::string &path)
 	return ok;
 }
 
-// Загружает шрифт для окон редактора на Windows (с поддержкой кириллицы и японского).
+// Загружает шрифт для окон редактора на Windows (кириллица + японские иероглифы одновременно).
 inline ImFont *add_cjk_editor_font(ImFontAtlas *atlas, float px = 16.0f)
 {
 	static const char *const FILES[] = { "segoeui.ttf", "YuGothM.ttc", "meiryo.ttc", "msgothic.ttc" };
+	static const char *const JP_FILES[] = { "YuGothM.ttc", "YuGothR.ttc", "meiryo.ttc", "msgothic.ttc" };
 	ImFontConfig cfg;
 	cfg.Flags |= ImFontFlags_NoLoadError;
 	cfg.GlyphRanges = (ui::get_lang() == ui::lang::ja) ? atlas->GetGlyphRangesJapanese() : atlas->GetGlyphRangesCyrillic();
@@ -301,11 +302,25 @@ inline ImFont *add_cjk_editor_font(ImFontAtlas *atlas, float px = 16.0f)
 		const std::string path = dir + name;
 		if (dir.empty() || !font_file_readable(path))
 			continue;
-		if (ImFont *font = atlas->AddFontFromFileTTF(path.c_str(), px, &cfg))
+		if (ImFont *font = atlas->AddFontFromFileTTF(path.c_str(), px, &cfg)) {
+			// Если основной шрифт — Segoe UI (без японских символов), догружаем японский шрифт поверх
+			if (ui::get_lang() != ui::lang::ja && std::strcmp(name, "segoeui.ttf") == 0) {
+				ImFontConfig jp_cfg;
+				jp_cfg.Flags |= ImFontFlags_NoLoadError;
+				jp_cfg.MergeMode = true;
+				jp_cfg.GlyphRanges = atlas->GetGlyphRangesJapanese();
+				for (const char *jp_name : JP_FILES) {
+					const std::string jp_path = dir + jp_name;
+					if (font_file_readable(jp_path) && atlas->AddFontFromFileTTF(jp_path.c_str(), px, &jp_cfg))
+						break;
+				}
+			}
 			return font;
+		}
 	}
 	return atlas->AddFontDefault();
 }
+
 
 #elif defined(__APPLE__)
 
