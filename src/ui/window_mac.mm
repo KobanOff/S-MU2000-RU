@@ -584,9 +584,11 @@ std::string open_midi_file_panel()
 	[panel setMessage:[NSString stringWithUTF8String:UI_TEXT(dlg_midi_open, "MIDI file to play")]];
 	UTType *mid  = [UTType typeWithFilenameExtension:@"mid"];
 	UTType *midi = [UTType typeWithFilenameExtension:@"midi"];
+	UTType *kar  = [UTType typeWithFilenameExtension:@"kar"];
 	NSMutableArray *types = [NSMutableArray array];
 	if (mid)  [types addObject:mid];
 	if (midi) [types addObject:midi];
+	if (kar)  [types addObject:kar];
 	if ([types count])
 		[panel setAllowedContentTypes:types];
 
