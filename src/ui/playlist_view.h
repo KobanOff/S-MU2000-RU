@@ -51,6 +51,11 @@ public:
 	}
 	int default_width() const override  { return 840; }
 	int default_height() const override { return 540; }
+	bool on_drop_files(const std::vector<std::string> &paths) override
+	{
+		m_dropped_paths.insert(m_dropped_paths.end(), paths.begin(), paths.end());
+		return true;
+	}
 
 	void draw(xg::model &, const xg_snapshot &, bridge &br) override
 	{
@@ -63,6 +68,53 @@ public:
 				load_manager_items(br, false);
 			}
 			m_initialized = true;
+		}
+		// Обработка файлов и папок, перетащенных мышью в окно плейлистов
+		if (!m_dropped_paths.empty()) {
+			ensure_active_playlist();
+			int added = 0;
+			for (const std::string &raw : m_dropped_paths) {
+				std::error_code ec;
+				std::filesystem::path fp = playlist::from_utf8(raw);
+				if (std::filesystem::is_directory(fp, ec)) {
+					std::vector<std::string> dir_files;
+					for (auto it = std::filesystem::directory_iterator(fp, std::filesystem::directory_options::skip_permission_denied, ec);
+					     !ec && it != std::filesystem::directory_iterator();
+					     it.increment(ec)) {
+						if (ec) {
+							ec.clear();
+							continue;
+						}
+						std::error_code iec;
+						if (it->is_regular_file(iec)) {
+							const std::string fpath = playlist::to_utf8(it->path());
+							if (playlist::is_midi_file(fpath))
+								dir_files.push_back(fpath);
+						}
+					}
+					std::sort(dir_files.begin(), dir_files.end());
+					for (const auto &df : dir_files) {
+						m_mgr_items.push_back(df);
+						added++;
+					}
+				} else if (playlist::is_playlist(raw)) {
+					for (const auto &item : playlist::read(raw)) {
+						m_mgr_items.push_back(item);
+						added++;
+					}
+				} else if (playlist::is_midi_file(raw)) {
+					m_mgr_items.push_back(raw);
+					added++;
+				}
+			}
+			m_dropped_paths.clear();
+			if (added > 0) {
+				if (m_mgr_sel < 0)
+					m_mgr_sel = 0;
+				save_manager_items();
+				sync_to_player(br, false);
+				m_mgr_note = "Перетащено в плейлист: " + std::to_string(added);
+			}
 		}
 
 		const ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -569,6 +621,8 @@ private:
 	std::string m_browser_dir;
 	std::vector<browser_item> m_browser_entries;
 	int m_browser_sel = -1;
+	std::vector<std::string> m_dropped_paths;
+
 };
 
 } // namespace ui
