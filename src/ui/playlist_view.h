@@ -44,10 +44,11 @@ public:
 	void draw(xg::model &, const xg_snapshot &, bridge &) override
 	{
 		if (!m_initialized) {
-			m_mgr_items = m_play.paths();
-			m_mgr_sel = m_mgr_items.empty() ? -1 : 0;
-			refresh_saved_playlists();
+			m_mgr_items.clear();
+			m_mgr_sel = -1;
+			m_browser_dir.clear();
 			refresh_browser();
+			refresh_saved_playlists();
 			m_initialized = true;
 		}
 
@@ -255,7 +256,10 @@ public:
 		// Правая колонка: встроенный браузер папок с MIDI-файлами
 		ImGui::SameLine();
 		ImGui::BeginGroup();
-		if (ImGui::SmallButton(UI_TEXT(ply_mgr_folder_up, "Up dir"))) {
+		ImGui::PushID("dir_up");
+		const bool go_up = ImGui::SmallButton(UI_TEXT(ply_mgr_folder_up, "Up dir"));
+		ImGui::PopID();
+		if (go_up) {
 			std::filesystem::path p = smu2000::path_from_ansi(m_browser_dir).parent_path();
 			const std::string up = smu2000::path_to_ansi(p);
 			if (!up.empty() && up != m_browser_dir) {
@@ -351,23 +355,35 @@ private:
 		m_browser_files.clear();
 		m_browser_sel = -1;
 		std::error_code ec;
-		std::filesystem::path dir = smu2000::path_from_ansi(m_browser_dir);
-		if (m_browser_dir.empty() || !std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
-			const auto cur_paths = m_play.paths();
-			if (!cur_paths.empty()) {
-				std::filesystem::path first_p = smu2000::path_from_ansi(cur_paths[0]).parent_path();
-				if (!first_p.empty() && std::filesystem::exists(first_p, ec))
-					dir = first_p;
+
+		// Если папка не выбрана — показываем список дисков (без автозагрузки файлов)
+		if (m_browser_dir.empty()) {
+#ifdef _WIN32
+			for (char drive = 'A'; drive <= 'Z'; ++drive) {
+				std::string root = std::string(1, drive) + ":\\";
+				if (std::filesystem::exists(root, ec))
+					m_browser_dirs.push_back(root);
 			}
-			if (dir.empty() || !std::filesystem::exists(dir, ec))
-				dir = std::filesystem::current_path(ec);
-			m_browser_dir = smu2000::path_to_ansi(dir);
+#else
+			m_browser_dirs.push_back("/");
+#endif
+			return;
 		}
+
+		// Читаем путь и имена в UTF-8, чтобы русские буквы не превращались в кракозябры
+		const auto u8_to_str = [](const std::u8string &u8) {
+			return std::string(reinterpret_cast<const char *>(u8.data()), u8.size());
+		};
+
+		std::filesystem::path dir(reinterpret_cast<const char8_t *>(m_browser_dir.c_str()));
+		if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec))
+			return;
+
 		for (const auto &ent : std::filesystem::directory_iterator(dir, ec)) {
 			if (ent.is_directory(ec)) {
-				m_browser_dirs.push_back(smu2000::path_to_ansi(ent.path().filename()));
+				m_browser_dirs.push_back(u8_to_str(ent.path().filename().u8string()));
 			} else if (ent.is_regular_file(ec) && is_midi_ext(ent.path())) {
-				m_browser_files.push_back(smu2000::path_to_ansi(ent.path().filename()));
+				m_browser_files.push_back(u8_to_str(ent.path().filename().u8string()));
 			}
 		}
 		std::sort(m_browser_dirs.begin(), m_browser_dirs.end());
