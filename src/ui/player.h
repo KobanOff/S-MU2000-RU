@@ -111,6 +111,19 @@ public:
 	double length() const   { return m_len.load(std::memory_order_relaxed); }
 	// いまの小節・拍・テンポ（鳴らしている曲があるとき真）
 	bool beat(int &bar, int &beat, double &bpm) const;
+	// Транспонирование (-12..+12 полутонов) и темп (0.5..2.0) в реальном времени
+	void set_transpose(int semitones);
+	int transpose() const { return m_transpose.load(std::memory_order_relaxed); }
+	void set_tempo_scale(float scale);
+	float tempo_scale() const { return m_tempo_scale.load(std::memory_order_relaxed); }
+
+	// Копия метаданных текущей композиции (включая текст караоке и заголовки @T)
+	smf::song_meta meta() const
+	{
+		std::lock_guard<std::mutex> lock(m_lock);
+		return m_meta;
+	}
+
 
 private:
 	void run(bridge &br);
@@ -140,6 +153,10 @@ private:
 	std::atomic<bool>  m_thin{false};
 	std::atomic<bool>  m_reset{true};
 	std::atomic<bool>  m_usb{true};
+	std::atomic<int>   m_transpose{0};
+	std::atomic<bool>  m_transpose_dirty{false};
+	std::atomic<float> m_tempo_scale{1.0f};
+
 };
 
 } // namespace ui
