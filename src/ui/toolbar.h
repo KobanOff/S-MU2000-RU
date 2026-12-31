@@ -1,16 +1,19 @@
 // license:BSD-3-Clause
 //
-// **窓の最上段に出す、マウスで押せるボタンの帯**。
+// Полоса кнопок в верхней части окна, нажимаемых мышью.
 //
-// 一覧やエディタはショートカットキー（F3・F2）でも開けるが、**F3 を自分の
-// コマンドとして先に食う DAW がある**ので、キーだけだとプラグインでは
-// 開けないことがある。だれでも押せる入口として帯を出しておく。
+// Список или редактор можно открыть и горячими клавишами (F3, F2), но
+// некоторые DAW перехватывают F3 под свои команды, поэтому в плагине
+// открыть окно с клавиатуры удаётся не всегда. Эта панель служит
+// универсальным способом открыть нужное окно мышью.
 //
-// 帯はパネルの絵の**上に足す**（`panel::set_top_inset`）。パネルの絵は
-// 1000 × 385 の全面を使っていて空きが無いので、重ねると絵が隠れてしまう。
+// Панель добавляется поверх изображения основного модуля (`panel::set_top_inset`).
+// Само изображение занимает всю область 1000 × 385 без свободных полей,
+// поэтому наложение поверх скрыло бы часть интерфейса.
 //
-// 描くのも当たりを見るのも、描いた四角を覚える paint() とそれに当てる
-// hit() の対にしているので、字の測り方が違ってずれることはない。
+// Отрисовка и проверка нажатий связаны через прямоугольники, которые
+// запоминает paint() и проверяет hit(), поэтому расчёты размеров текста
+// никогда не расходятся с зоной клика.
 
 #ifndef S_MU2000_UI_TOOLBAR_H
 #define S_MU2000_UI_TOOLBAR_H
@@ -26,33 +29,31 @@
 
 namespace ui {
 
-// 帯に並べる 1 つ。`id` は窓の側が決める（押されたらそれが返る）
+// Элемент панели инструментов. `id` задаётся на стороне окна (возвращается при нажатии)
 struct tool_item {
 	std::string label;
 	int id = 0;
 };
 
-// Which window each button opens. The one vocabulary for gui.exe, the Mac
-// GUI, --shot and the plug-ins: every painter builds the same strip from
-// window_bar_items() and dispatches the hit id through these, so a button
-// can never name one window in one program and another elsewhere.
+// Идентификаторы окон, открываемых кнопками панели. Единый словарь для gui.exe,
+// Mac GUI, --shot и плагинов: каждая отрисовка строит панель из window_bar_items()
+// и обрабатывает нажатия по этим кодам.
 enum bar_window {
-	BAR_LIST = 0,   // 一覧
-	BAR_EDITOR = 1, // エディタ
-	BAR_FX = 2,     // インサーションの設定
-	BAR_SHAPES = 3, // パートの音色
-	BAR_MASTER = 4, // マスター
-	BAR_SAMPLING = 5, // サンプリング
-	BAR_PLAYER = 6, // MIDI プレイヤー（gui だけ。プラグインの帯には出さない）
-	BAR_SETTINGS = 8, // standalone device/emulation settings
-	BAR_BOARD = 7,  // プラグインボード（gui と、プラグインの窓。issue #221）
-	BAR_KEYBOARD = 9, // 鍵盤だけの窓（gui だけ。issue #212）
-	BAR_KARAOKE = 10, // Окно караоке
+	BAR_LIST = 0,     // Список (List)
+	BAR_EDITOR = 1,   // Редактор (Editor)
+	BAR_FX = 2,       // Настройки эффектов (Effects)
+	BAR_SHAPES = 3,   // Тембры партий (Voices)
+	BAR_MASTER = 4,   // Мастер-секция (Master)
+	BAR_SAMPLING = 5, // Семплирование (Sampling)
+	BAR_PLAYER = 6,   // MIDI-плеер (только для standalone GUI, в плагине не выводится)
+	BAR_SETTINGS = 8, // Настройки устройства и эмуляции
+	BAR_BOARD = 7,    // Плата расширения (в GUI и в окне плагина, задача #221)
+	BAR_KEYBOARD = 9, // Окно виртуальной клавиатуры (только для GUI, задача #212)
 };
 
-// The strip every window shows, in the same order with the same ids.
-// Labels come from the texts table (bar_list and friends), so --lang
-// reaches the strip too.
+// Набор кнопок панели в едином порядке и с едиными идентификаторами.
+// Подписи берутся из таблицы локализации (bar_list и др.), поэтому
+// параметр --lang применяется и к верхней панели.
 inline std::vector<tool_item> window_bar_items(bool with_player = false, bool with_boards = false)
 {
 	std::vector<tool_item> items = { { UI_TEXT(bar_list, "List"), BAR_LIST },
@@ -61,47 +62,45 @@ inline std::vector<tool_item> window_bar_items(bool with_player = false, bool wi
 	         { UI_TEXT(bar_fx, "Effects"), BAR_FX },
 	         { UI_TEXT(bar_master, "Master"), BAR_MASTER },
 	         { UI_TEXT(bar_sampling, "Sampling"), BAR_SAMPLING } };
-	// gui だけが持つ窓: MIDI プレイヤー、鍵盤。プラグインボードの窓はプラグインにもある（issue #221）
+	// Окна только для standalone GUI: MIDI-плеер, клавиатура. Плата расширения есть и в плагине (задача #221)
 	if (with_player || with_boards)
 		items.push_back({ UI_TEXT(bar_board, "Boards"), BAR_BOARD });
 	if (with_player) {
 		items.push_back({ UI_TEXT(bar_player, "Player"), BAR_PLAYER });
-		items.push_back({ UI_TEXT(bar_karaoke, "Karaoke"), BAR_KARAOKE });		
 		items.push_back({ UI_TEXT(bar_keyboard, "Keyboard"), BAR_KEYBOARD });
 		items.push_back({ UI_TEXT(settings_title, "Settings..."), BAR_SETTINGS });
 	}
 	return items;
 }
 
-class pc_window;   // ui/pc_window.h (one class, two hosts)
+class pc_window; // ui/pc_window.h
 
-// Which PC window a toolbar id names. One place so no front end maps one
-// button to a different window
+// Возвращает указатель на дочернее окно по идентификатору кнопки панели
 inline pc_window *window_for_kind(int kind, pc_window &list, pc_window &editor,
                                   pc_window &fx, pc_window &shapes, pc_window &master,
                                   pc_window &sampling)
 {
 	switch (kind) {
-	case BAR_EDITOR: return &editor;
-	case BAR_FX:     return &fx;
-	case BAR_SHAPES: return &shapes;
-	case BAR_MASTER: return &master;
+	case BAR_EDITOR:   return &editor;
+	case BAR_FX:       return &fx;
+	case BAR_SHAPES:   return &shapes;
+	case BAR_MASTER:   return &master;
 	case BAR_SAMPLING: return &sampling;
-	default:         return &list;
+	default:           return &list;
 	}
 }
 
 class toolbar
 {
 public:
-	static constexpr int HEIGHT = 26;     // 帯の高さ（画素）
+	static constexpr int HEIGHT = 26; // Высота панели в пикселях
 
 	void set_items(std::vector<tool_item> items) { m_items = std::move(items); }
 	bool empty() const { return m_items.empty(); }
 
-	// 帯の中で押された場所の `id`。帯の外や隙間なら -1。
-	// 描いたときの四角（paint が覚える）に当てるので、字の測り方と
-	// ずれない。まだ描いていない間だけ見当で出す
+	// Возвращает `id` кнопки под курсором (или -1, если курсор вне кнопок).
+	// Использует прямоугольники, сохранённые при отрисовке в paint();
+	// до первого кадра использует приблизительный расчёт ширины.
 	int hit(int x, int y) const
 	{
 		if (m_items.empty() || y < 0 || y >= HEIGHT)
@@ -122,13 +121,13 @@ public:
 		return -1;
 	}
 
-	// 押されている最中のものを覚えておくと、押した感じが出る
+	// Запоминает нажатую в данный момент кнопку для визуальной подсветки
 	void set_down(int id) { m_down = id; }
 	int  down() const { return m_down; }
 
-	// ボタンの帯を描く。字は実測で、hit() が当てる四角もここで覚える
-	//
-	// px は半角のときの大きさ。和文のときは label_px() が大きくする
+	// Отрисовывает панель кнопок. Ширина измеряется по реальному шрифту,
+	// а области клика сохраняются в m_rects для hit().
+	// px — базовый кегль шрифта (для японского языка корректируется в label_px()).
 	void paint(ImDrawList *dl, int w, ImFont *font, float px) const
 	{
 		if (m_items.empty())
@@ -161,42 +160,16 @@ public:
 	}
 
 private:
-	static constexpr int PAD = 8;         // 帯の左の余白
-	static constexpr int GAP = 6;         // ボタンの間
-	static constexpr int SIDE = 11;       // 字の左右の余白
-	static constexpr int CHAR_W = 13;     // 字 1 つぶんの見当（全角で測る）
+	static constexpr int PAD = 8;     // Левый отступ панели
+	static constexpr int GAP = 6;     // Зазор между кнопками
+	static constexpr int SIDE = 11;   // Горизонтальные отступы текста внутри кнопки
+	static constexpr int CHAR_W = 13; // Приблизительная ширина широкого символа до первого кадра
 
-	// On Windows the strip is sized per language; everywhere else, and on macOS
-	// in both, it is GDI's 13 exactly.
-	//
-	// Japanese: kanji and kana carry their ink over the full em height (measured
-	// ink/em ~ 1.0) while a Latin capital reaches only ~0.70 of it (Hiragino
-	// 76.6%, Meiryo UI 73.6%, Segoe UI 70.0%), so GDI's 13 fills the 26 px band
-	// with Japanese and looks lost in it with English. 16.5 is where Windows
-	// Japanese matched the screenshots.
-	//
-	// English: a different problem. GDI drew the bar in Segoe UI; this draws it
-	// in the CJK face the walk picked (Yu Gothic UI), because the port has one
-	// face per weight and no fallback chain. Same em, different Latin designs,
-	// so 13 lands smaller than the reference and needs 14.5. The honest fix is a
-	// Latin fallback face rather than a second tuned number; that is a bigger
-	// change than this strip, so it waits.
-	//
-	// Both are tuned against the GDI screenshots, not derived, and both are
-	// applied as ratios so the sizes cannot drift apart.
-	//
-	// The test is the UI language (lang.h), not the string: every label in the
-	// strip comes from one texts table, so a per-label byte scan would only
-	// ever re-derive what get_lang() already says -- and wrongly, since an
-	// English table could still carry a fullwidth form.
+	// В Windows размер шрифта панели корректируется под язык интерфейса;
+	// на остальных платформах используется точное значение 13 px.
 	static float label_px(float latin_px)
 	{
 #ifdef _WIN32
-		// Both tuned against the GDI screenshots; see the note above. Japanese
-		// wants 16.5 because kanji fill the em. English wants a little more than
-		// GDI's 13 for a different reason: the bar's Latin is drawn by Yu Gothic
-		// UI here, where GDI drew it in Segoe UI, and the two faces set Latin
-		// differently at one em.
 		return get_lang() == lang::ja ? latin_px * (16.5f / 13.0f)
 		                              : latin_px * (14.5f / 13.0f);
 #else
@@ -211,23 +184,22 @@ private:
 	static constexpr COLORREF BTN_EDGE = RGB(0x50, 0x50, 0x5c);
 	static constexpr COLORREF TEXT     = RGB(0xe0, 0xe0, 0xe6);
 
-	// 初回（まだ描いていない間）の見当。字の幅は測らず、UTF-8 の字数
-	// （半角は半分）から出す。paint() の実測に置き換わるまでのつなぎ
+	// Предварительная оценка ширины кнопки по количеству символов UTF-8 до первой отрисовки
 	static int width_guess(const std::string &s)
 	{
 		int n = 0;
 		for (size_t i = 0; i < s.size();) {
 			const unsigned char c = static_cast<unsigned char>(s[i]);
-			if (c < 0x80) { n += 1; i += 1; }             // 半角
+			if (c < 0x80)      { n += 1; i += 1; }
 			else if (c < 0xe0) { n += 2; i += 2; }
-			else if (c < 0xf0) { n += 2; i += 3; }        // 漢字・かな
-			else { n += 2; i += 4; }
+			else if (c < 0xf0) { n += 2; i += 3; }
+			else               { n += 2; i += 4; }
 		}
 		return SIDE * 2 + n * CHAR_W / 2;
 	}
 
 	std::vector<tool_item> m_items;
-	mutable std::vector<RECT> m_rects;   // paint() が描いた四角。hit() が当てる
+	mutable std::vector<RECT> m_rects; // Прямоугольники кнопок, сохранённые в paint()
 	int m_down = -1;
 };
 
