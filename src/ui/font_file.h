@@ -672,6 +672,24 @@ inline ImFont *add_cjk_ui_font(ImFontAtlas *atlas, float px = 16.0f, bool bold =
 		cfg.GlyphRanges = atlas->GetGlyphRangesJapanese();
 		atlas->AddFontFromMemoryTTF(const_cast<void *>(extra), int(bytes), px, &cfg);
 	}
+#if defined(_WIN32)
+	{
+		static const char *const cn_files[] = { "msyh.ttc", "msyh.ttf", "simhei.ttf" };
+		const std::string dir = windows_font_dir();
+		if (!dir.empty()) {
+			ImFontConfig cn_cfg;
+			cn_cfg.Flags |= ImFontFlags_NoLoadError;
+			cn_cfg.MergeMode = true;
+			cn_cfg.GlyphRanges = atlas->GetGlyphRangesChineseSimplifiedCommon();
+			for (const char *fn : cn_files) {
+				const std::string p = dir + fn;
+				if (font_file_readable(p) && atlas->AddFontFromFileTTF(p.c_str(), px, &cn_cfg))
+					break;
+			}
+		}
+	}
+#endif
+	
 	return primary;
 }
 
