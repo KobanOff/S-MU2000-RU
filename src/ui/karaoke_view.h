@@ -1,6 +1,6 @@
 // license:BSD-3-Clause
 //
-// Окно караоке в стиле vanBasco's Karaoke Player с интерфейсом S-MU2000.
+// Окно караоке с интерфейсом S-MU2000.
 
 #ifndef S_MU2000_UI_KARAOKE_VIEW_H
 #define S_MU2000_UI_KARAOKE_VIEW_H
@@ -60,7 +60,7 @@ public:
 			rebuild_lines();
 		}
 
-		// ---- Верхняя панель управления (функционал vanBasco)
+		// ---- Верхняя панель управления 
 		const auto list = m_play.list();
 		if (st == player::state::paused) {
 			if (ImGui::Button(UI_TEXT(ply_play, "Play"), ImVec2(base_fs * 4.2f, 0)))
@@ -129,7 +129,7 @@ public:
 		// Вторая строка настроек: режим отображения и цветовая схема
 		ImGui::SetNextItemWidth(base_fs * 11.0f);
 		const std::string mode_items =
-			std::string(UI_TEXT(kar_mode_page, "Page (vanBasco)")) + '\0' +
+			std::string(UI_TEXT(kar_mode_page, "Page")) + '\0' +
 			UI_TEXT(kar_mode_scroll, "Teleprompter") + '\0';
 		ImGui::Combo("##kar_mode", &m_display_mode, mode_items.c_str());
 
@@ -148,7 +148,7 @@ public:
 		const std::string theme_items =
 			std::string(UI_TEXT(kar_theme_lcd, "MU2000 LCD Green")) + '\0' +
 			UI_TEXT(kar_theme_amber, "MU2000 Amber") + '\0' +
-			UI_TEXT(kar_theme_classic, "vanBasco Classic") + '\0';
+			UI_TEXT(kar_theme_classic, "Classic Blue") + '\0';
 		ImGui::Combo("##kar_theme", &m_theme, theme_items.c_str());
 
 		// Полоса перемотки
