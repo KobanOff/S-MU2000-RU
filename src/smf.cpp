@@ -833,9 +833,9 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				std::vector<raw_line> lines;
 				for (size_t i = 0; i < meta->lyrics.size(); i++) {
 					auto &s = meta->lyrics[i];
-					if (i == 0 || s.new_line || s.clear_page) {
+					if (i == 0 || s.new_line || s.clear_screen) {
 						lines.push_back(raw_line{});
-						lines.back().clear_before = s.clear_page;
+						lines.back().clear_before = s.clear_screen;
 					}
 					lines.back().full_text += s.text;
 					lines.back().syls.push_back(std::move(s));
@@ -879,7 +879,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 						prev.full_text += cur.full_text;
 						for (auto &syl : cur.syls) {
 							syl.new_line = false;
-							syl.clear_page = false;
+							syl.clear_screen = false;
 							prev.syls.push_back(std::move(syl));
 						}
 					} else {
@@ -893,7 +893,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 					for (size_t j = 0; j < merged[i].syls.size(); j++) {
 						lyric_syllable syl = std::move(merged[i].syls[j]);
 						syl.new_line = (j == 0);
-						syl.clear_page = (j == 0 && merged[i].clear_before);
+						syl.clear_screen = (j == 0 && merged[i].clear_before);
 						meta->lyrics.push_back(std::move(syl));
 					}
 				}
