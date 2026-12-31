@@ -528,10 +528,6 @@ public:
 			open_pc_window(player_win);
 			return;
 		}
-		if (kind == BAR_KARAOKE) {
-			open_pc_window(karaoke_win);
-			return;
-		}
 
 		if (kind == BAR_BOARD) {
 			open_pc_window(board_win);
