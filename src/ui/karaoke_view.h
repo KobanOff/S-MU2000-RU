@@ -1,0 +1,450 @@
+// license:BSD-3-Clause
+//
+// Окно караоке в стиле vanBasco's Karaoke Player с интерфейсом S-MU2000.
+
+#ifndef S_MU2000_UI_KARAOKE_VIEW_H
+#define S_MU2000_UI_KARAOKE_VIEW_H
+
+#pragma once
+
+#include "lang.h"
+#include "player.h"
+#include "texts.h"
+#include "xg_ui.h"
+
+#include "imgui.h"
+#include "imgui_internal.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace ui {
+
+class karaoke_view : public imgui_view
+{
+public:
+	explicit karaoke_view(player &p) : m_play(p) {}
+
+	const wchar_t *title() const override
+	{
+		if (get_lang() == lang::ja) return L"S-MU2000 カラオケ";
+		if (get_lang() == lang::ru) return L"S-MU2000 Караоке";
+		return L"S-MU2000 Karaoke";
+	}
+	int default_width() const override  { return 780; }
+	int default_height() const override { return 460; }
+
+	void draw(xg::model &, const xg_snapshot &, bridge &br) override
+	{
+		const ImGuiViewport *vp = ImGui::GetMainViewport();
+		ImGui::SetNextWindowPos(vp->WorkPos);
+		ImGui::SetNextWindowSize(vp->WorkSize);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+		ImGui::Begin("karaoke_window", nullptr,
+		             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+		             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+		ImGui::PopStyleVar();
+
+		const float base_fs = ImGui::GetFontSize();
+		const int cur_idx = m_play.current();
+		const std::string cur_name = m_play.name();
+		const bool active = m_play.playing();
+		const player::state st = m_play.status();
+
+		if (cur_idx != m_cached_idx || cur_name != m_cached_name) {
+			m_cached_idx = cur_idx;
+			m_cached_name = cur_name;
+			rebuild_lines();
+		}
+
+		// ---- Верхняя панель управления (функционал vanBasco)
+		const auto list = m_play.list();
+		if (st == player::state::paused) {
+			if (ImGui::Button(UI_TEXT(ply_play, "Play"), ImVec2(base_fs * 4.2f, 0)))
+				m_play.pause(false);
+		} else if (active) {
+			if (ImGui::Button(UI_TEXT(ply_pause, "Pause"), ImVec2(base_fs * 4.2f, 0)))
+				m_play.pause(true);
+		} else {
+			ImGui::BeginDisabled(list.empty());
+			if (ImGui::Button(UI_TEXT(ply_play, "Play"), ImVec2(base_fs * 4.2f, 0)))
+				m_play.play(cur_idx >= 0 && cur_idx < int(list.size()) ? cur_idx : 0, br);
+			ImGui::EndDisabled();
+		}
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!active);
+		if (ImGui::Button(UI_TEXT(ply_stop, "Stop"), ImVec2(base_fs * 3.8f, 0)))
+			m_play.stop();
+		ImGui::EndDisabled();
+
+		// Тональность (Transpose -12..+12)
+		ImGui::SameLine();
+		ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+		ImGui::SameLine();
+		int tr = m_play.transpose();
+		ImGui::Text("%s:", UI_TEXT(kar_transpose, "Key"));
+		ImGui::SameLine();
+		if (ImGui::SmallButton("-##tr")) m_play.set_transpose(tr - 1);
+		ImGui::SameLine();
+		ImGui::Text("%+d", tr);
+		ImGui::SameLine();
+		if (ImGui::SmallButton("+##tr")) m_play.set_transpose(tr + 1);
+		if (tr != 0) {
+			ImGui::SameLine();
+			if (ImGui::SmallButton("0##tr")) m_play.set_transpose(0);
+		}
+
+		// Темп (Tempo 50%..200%)
+		ImGui::SameLine();
+		ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+		ImGui::SameLine();
+		int pct = int(std::lround(m_play.tempo_scale() * 100.0f));
+		ImGui::Text("%s:", UI_TEXT(kar_tempo, "Tempo"));
+		ImGui::SameLine();
+		if (ImGui::SmallButton("-##tmp")) m_play.set_tempo_scale(float(pct - 5) / 100.0f);
+		ImGui::SameLine();
+		ImGui::Text("%d%%", pct);
+		ImGui::SameLine();
+		if (ImGui::SmallButton("+##tmp")) m_play.set_tempo_scale(float(pct + 5) / 100.0f);
+		if (pct != 100) {
+			ImGui::SameLine();
+			if (ImGui::SmallButton("100%##tmp")) m_play.set_tempo_scale(1.0f);
+		}
+
+		// Размер шрифта
+		ImGui::SameLine();
+		ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+		ImGui::SameLine();
+		ImGui::Text("%s:", UI_TEXT(kar_font_size, "Size"));
+		ImGui::SameLine();
+		if (ImGui::SmallButton("-##fs")) m_font_scale = std::max(0.8f, m_font_scale - 0.15f);
+		ImGui::SameLine();
+		ImGui::Text("%d%%", int(std::lround(m_font_scale * 100.0f)));
+		ImGui::SameLine();
+		if (ImGui::SmallButton("+##fs")) m_font_scale = std::min(3.5f, m_font_scale + 0.15f);
+
+		// Вторая строка настроек: режим отображения и цветовая схема
+		ImGui::SetNextItemWidth(base_fs * 11.0f);
+		const std::string mode_items =
+			std::string(UI_TEXT(kar_mode_page, "Page (vanBasco)")) + '\0' +
+			UI_TEXT(kar_mode_scroll, "Teleprompter") + '\0';
+		ImGui::Combo("##kar_mode", &m_display_mode, mode_items.c_str());
+
+		if (m_display_mode == 0) {
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(base_fs * 6.5f);
+			const std::string lines_items =
+				std::string(UI_TEXT(kar_lines_2, "2 lines")) + '\0' +
+				UI_TEXT(kar_lines_4, "4 lines") + '\0' +
+				UI_TEXT(kar_lines_6, "6 lines") + '\0';
+			ImGui::Combo("##kar_lines", &m_lines_idx, lines_items.c_str());
+		}
+
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(base_fs * 10.5f);
+		const std::string theme_items =
+			std::string(UI_TEXT(kar_theme_lcd, "MU2000 LCD Green")) + '\0' +
+			UI_TEXT(kar_theme_amber, "MU2000 Amber") + '\0' +
+			UI_TEXT(kar_theme_classic, "vanBasco Classic") + '\0';
+		ImGui::Combo("##kar_theme", &m_theme, theme_items.c_str());
+
+		// Полоса перемотки
+		const double len = m_play.length();
+		const double pos = m_play.position();
+		if (!m_dragging)
+			m_seek = float(pos);
+		char time_lbl[48];
+		std::snprintf(time_lbl, sizeof(time_lbl), "%d:%02d / %d:%02d",
+		              int(m_seek) / 60, int(m_seek) % 60, int(len) / 60, int(len) % 60);
+		ImGui::BeginDisabled(!active || len <= 0);
+		ImGui::SetNextItemWidth(-1);
+		ImGui::SliderFloat("##kar_seek", &m_seek, 0.0f, float(len > 0 ? len : 1.0), time_lbl, ImGuiSliderFlags_AlwaysClamp);
+		m_dragging = ImGui::IsItemActive();
+		if (ImGui::IsItemDeactivatedAfterEdit())
+			m_play.seek(double(m_seek));
+		ImGui::EndDisabled();
+
+		// ---- Область отрисовки караоке
+		ImVec4 bg_col, idle_col, active_col, shadow_col;
+		if (m_theme == 1) {
+			bg_col     = ImVec4(0.08f, 0.07f, 0.06f, 1.0f);
+			idle_col   = ImVec4(0.62f, 0.56f, 0.48f, 1.0f);
+			active_col = ImVec4(1.00f, 0.72f, 0.18f, 1.0f);
+			shadow_col = ImVec4(0.00f, 0.00f, 0.00f, 0.85f);
+		} else if (m_theme == 2) {
+			bg_col     = ImVec4(0.04f, 0.10f, 0.34f, 1.0f);
+			idle_col   = ImVec4(0.92f, 0.94f, 1.00f, 1.0f);
+			active_col = ImVec4(1.00f, 0.92f, 0.15f, 1.0f);
+			shadow_col = ImVec4(0.00f, 0.00f, 0.08f, 0.90f);
+		} else {
+			bg_col     = ImVec4(0.06f, 0.08f, 0.07f, 1.0f);
+			idle_col   = ImVec4(0.45f, 0.58f, 0.50f, 1.0f);
+			active_col = ImVec4(0.24f, 0.96f, 0.48f, 1.0f);
+			shadow_col = ImVec4(0.00f, 0.02f, 0.01f, 0.90f);
+		}
+
+		ImGui::PushStyleColor(ImGuiCol_ChildBg, bg_col);
+		ImGui::BeginChild("##karaoke_canvas", ImVec2(0, 0), true,
+		                  m_display_mode == 1 ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_NoScrollbar);
+		ImGui::PopStyleColor();
+
+		if (ImGui::IsWindowHovered() && ImGui::GetIO().KeyCtrl && ImGui::GetIO().MouseWheel != 0.0f) {
+			m_font_scale = std::clamp(m_font_scale + ImGui::GetIO().MouseWheel * 0.1f, 0.8f, 3.5f);
+		}
+
+		ImGui::SetWindowFontScale(m_font_scale);
+
+		if (m_lines.empty()) {
+			const char *empty_msg = active
+				? UI_TEXT(kar_no_lyrics, "No karaoke lyrics in this file")
+				: UI_TEXT(ply_idle, "Nothing is playing");
+			const ImVec2 avail = ImGui::GetContentRegionAvail();
+			const ImVec2 ts = ImGui::CalcTextSize(empty_msg);
+			ImGui::SetCursorPos(ImVec2(std::max(12.0f, (avail.x - ts.x) * 0.5f),
+			                           std::max(12.0f, (avail.y - ts.y) * 0.5f)));
+			ImGui::TextColored(idle_col, "%s", empty_msg);
+		} else {
+			draw_lyrics_canvas(pos, active, idle_col, active_col, shadow_col, br);
+		}
+
+		ImGui::SetWindowFontScale(1.0f);
+		ImGui::EndChild();
+		ImGui::End();
+	}
+private:
+	struct syllable_view {
+		double start = 0.0;
+		double end = 0.0;
+		std::string text;
+	};
+
+	struct lyric_line {
+		double start = 0.0;
+		double end = 0.0;
+		bool new_page = false;
+		std::vector<syllable_view> syllables;
+	};
+
+	void rebuild_lines()
+	{
+		m_lines.clear();
+		m_headers.clear();
+		m_meta = m_play.meta();
+		m_headers = m_meta.kar_headers;
+		if (m_meta.lyrics.empty())
+			return;
+
+		const size_t n = m_meta.lyrics.size();
+		lyric_line cur_line;
+		std::string line_accum;
+
+		auto flush_line = [&]() {
+			if (!cur_line.syllables.empty()) {
+				cur_line.start = cur_line.syllables.front().start;
+				cur_line.end = cur_line.syllables.back().end;
+				m_lines.push_back(std::move(cur_line));
+				cur_line = lyric_line{};
+				line_accum.clear();
+			}
+		};
+
+		for (size_t i = 0; i < n; i++) {
+			const auto &s = m_meta.lyrics[i];
+			const double next_t = (i + 1 < n) ? m_meta.lyrics[i + 1].time : (s.time + 1.5);
+			const double dur = std::clamp(next_t - s.time, 0.08, 2.5);
+
+			const bool auto_wrap = (line_accum.size() > 46 && !s.text.empty() && s.text[0] == ' ');
+			if ((s.new_line || s.clear_screen || auto_wrap) && !cur_line.syllables.empty())
+				flush_line();
+
+			if (s.clear_screen)
+				cur_line.new_page = true;
+
+			std::string txt = s.text;
+			if (cur_line.syllables.empty()) {
+				size_t p = 0;
+				while (p < txt.size() && txt[p] == ' ') p++;
+				if (p > 0) txt.erase(0, p);
+			}
+			if (txt.empty())
+				continue;
+
+			cur_line.syllables.push_back({ s.time, s.time + dur, txt });
+			line_accum += txt;
+		}
+		flush_line();
+	}
+
+	void draw_lyrics_canvas(double pos, bool active,
+	                        const ImVec4 &idle_col, const ImVec4 &active_col,
+	                        const ImVec4 &shadow_col, bridge &)
+	{
+		int active_line = 0;
+		for (int i = 0; i < int(m_lines.size()); i++) {
+			if (pos >= m_lines[size_t(i)].start)
+				active_line = i;
+			else
+				break;
+		}
+
+		double next_vocal_start = -1.0;
+		if (active && !m_lines.empty()) {
+			if (pos < m_lines[0].start) {
+				next_vocal_start = m_lines[0].start;
+			} else if (active_line + 1 < int(m_lines.size())) {
+				const double gap = m_lines[size_t(active_line + 1)].start - m_lines[size_t(active_line)].end;
+				if (gap > 3.5 && pos > m_lines[size_t(active_line)].end + 0.5)
+					next_vocal_start = m_lines[size_t(active_line + 1)].start;
+			}
+		}
+
+		const float line_h = ImGui::GetTextLineHeightWithSpacing() * 1.35f;
+		const ImVec2 avail = ImGui::GetContentRegionAvail();
+
+		if (m_display_mode == 0) {
+			const int page_size = (m_lines_idx == 0) ? 2 : (m_lines_idx == 2 ? 6 : 4);
+			int top_line = (active_line / page_size) * page_size;
+			if (active_line % page_size >= page_size - 1 && top_line + page_size < int(m_lines.size()))
+				top_line += page_size - 1;
+
+			const float total_h = float(page_size) * line_h;
+			const float start_y = std::max(16.0f, (avail.y - total_h) * 0.48f);
+
+			if (next_vocal_start > pos)
+				draw_lead_in(pos, next_vocal_start, avail.x, start_y - line_h * 0.85f, active_col);
+
+			for (int row = 0; row < page_size; row++) {
+				const int idx = top_line + row;
+				if (idx >= int(m_lines.size()))
+					break;
+				draw_single_line(m_lines[size_t(idx)], pos, active, avail.x,
+				                 start_y + float(row) * line_h, idle_col, active_col, shadow_col);
+			}
+		} else {
+			if (next_vocal_start > pos)
+				draw_lead_in(pos, next_vocal_start, avail.x, 12.0f, active_col);
+
+			float y = line_h * 1.1f;
+			for (int i = 0; i < int(m_lines.size()); i++) {
+				if (i == active_line && active && !m_dragging) {
+					const float target_scroll = std::max(0.0f, y - avail.y * 0.38f);
+					const float cur_scroll = ImGui::GetScrollY();
+					ImGui::SetScrollY(cur_scroll + (target_scroll - cur_scroll) * 0.15f);
+				}
+				draw_single_line(m_lines[size_t(i)], pos, active, avail.x,
+				                 y, idle_col, active_col, shadow_col);
+				y += line_h;
+			}
+			ImGui::SetCursorPosY(y + line_h);
+		}
+	}
+
+	void draw_lead_in(double pos, double target_start, float avail_w, float y, const ImVec4 &col)
+	{
+		int bar = 1, beat = 1;
+		double bpm = 120.0;
+		m_meta.bar_beat(pos, bar, beat, bpm);
+		const double beat_sec = 60.0 / std::max(30.0, bpm);
+		const double rem = target_start - pos;
+		if (rem <= 0.0 || rem > beat_sec * 4.5)
+			return;
+
+		const int dots_left = std::clamp(int(std::ceil(rem / beat_sec)), 1, 4);
+		ImDrawList *dl = ImGui::GetWindowDrawList();
+		const ImVec2 win_pos = ImGui::GetWindowPos();
+		const float scroll_x = ImGui::GetScrollX();
+		const float scroll_y = ImGui::GetScrollY();
+		const float r = ImGui::GetFontSize() * 0.24f;
+		const float step = r * 3.4f;
+		const float cx0 = win_pos.x - scroll_x + (avail_w - step * 3.0f) * 0.5f;
+		const float cy = win_pos.y - scroll_y + y + r;
+
+		const ImU32 c_on = ImGui::ColorConvertFloat4ToU32(col);
+		const ImU32 c_off = ImGui::ColorConvertFloat4ToU32(ImVec4(col.x, col.y, col.z, 0.22f));
+		for (int i = 0; i < 4; i++) {
+			const bool lit = (4 - i) <= dots_left;
+			dl->AddCircleFilled(ImVec2(cx0 + float(i) * step, cy), r, lit ? c_on : c_off);
+		}
+	}
+
+	void draw_single_line(const lyric_line &line, double pos, bool active,
+	                      float avail_w, float y,
+	                      const ImVec4 &idle_col, const ImVec4 &active_col,
+	                      const ImVec4 &shadow_col)
+	{
+		float total_w = 0.0f;
+		for (const auto &syl : line.syllables)
+			total_w += ImGui::CalcTextSize(syl.text.c_str()).x;
+
+		float x = std::max(16.0f, (avail_w - total_w) * 0.5f);
+		ImDrawList *dl = ImGui::GetWindowDrawList();
+		const ImVec2 win_pos = ImGui::GetWindowPos();
+		const float scroll_x = ImGui::GetScrollX();
+		const float scroll_y = ImGui::GetScrollY();
+		const float text_h = ImGui::GetTextLineHeight();
+		const float shadow_off = std::max(1.5f, ImGui::GetFontSize() * 0.06f);
+
+		const ImU32 u_shadow = ImGui::ColorConvertFloat4ToU32(shadow_col);
+		const ImU32 u_idle   = ImGui::ColorConvertFloat4ToU32(idle_col);
+		const ImU32 u_active = ImGui::ColorConvertFloat4ToU32(active_col);
+
+		for (size_t i = 0; i < line.syllables.size(); i++) {
+			const auto &syl = line.syllables[i];
+			const float w = ImGui::CalcTextSize(syl.text.c_str()).x;
+			const ImVec2 p(win_pos.x - scroll_x + x, win_pos.y - scroll_y + y);
+
+			dl->AddText(ImVec2(p.x + shadow_off, p.y + shadow_off), u_shadow, syl.text.c_str());
+			dl->AddText(p, u_idle, syl.text.c_str());
+
+			float fill = 0.0f;
+			if (active) {
+				if (pos >= syl.end) {
+					fill = 1.0f;
+				} else if (pos > syl.start) {
+					const double span = std::max(0.01, syl.end - syl.start);
+					fill = float(std::clamp((pos - syl.start) / span, 0.0, 1.0));
+				}
+			}
+
+			if (fill > 0.0f) {
+				dl->PushClipRect(ImVec2(p.x - 1.0f, p.y - 2.0f),
+				                 ImVec2(p.x + w * fill + 1.0f, p.y + text_h + 2.0f), true);
+				dl->AddText(p, u_active, syl.text.c_str());
+				dl->PopClipRect();
+			}
+
+			ImGui::SetCursorPos(ImVec2(x, y));
+			ImGui::PushID(int(i) + int(syl.start * 1000.0));
+			if (ImGui::InvisibleButton("##syl", ImVec2(std::max(4.0f, w), text_h))) {
+				if (active)
+					m_play.seek(syl.start);
+			}
+			if (ImGui::IsItemHovered() && active)
+				ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+			ImGui::PopID();
+
+			x += w;
+		}
+	}
+
+	player &m_play;
+	int m_cached_idx = -2;
+	std::string m_cached_name;
+	smf::song_meta m_meta;
+	std::vector<std::string> m_headers;
+	std::vector<lyric_line> m_lines;
+
+	float m_font_scale = 1.65f;
+	int m_display_mode = 0;
+	int m_lines_idx = 1;
+	int m_theme = 0;
+	float m_seek = 0.0f;
+	bool m_dragging = false;
+};
+
+} // namespace ui
+
+#endif // S_MU2000_UI_KARAOKE_VIEW_H
