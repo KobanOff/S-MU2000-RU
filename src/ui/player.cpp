@@ -456,6 +456,36 @@ void player::play(int index, bridge &br)
 	launch(br);
 }
 
+void player::select(int index)
+{
+	if (m_playing.load(std::memory_order_acquire))
+		return;
+	std::string path, err;
+	std::vector<u8> raw_bytes;
+	bool from_mem = false;
+	{
+		std::lock_guard<std::mutex> lock(m_lock);
+		if (index < 0 || index >= int(m_list.size()))
+			return;
+		m_cur.store(index, std::memory_order_relaxed);
+		m_pos.store(0.0, std::memory_order_relaxed);
+		m_len.store(m_list[size_t(index)].length, std::memory_order_relaxed);
+		m_ports_used.store(m_list[size_t(index)].ports, std::memory_order_relaxed);
+		path = m_list[size_t(index)].path;
+		from_mem = path.empty();
+		if (from_mem)
+			m_meta = smf::song_meta{};
+	}
+	if (!from_mem) {
+		std::vector<smf::event> evs;
+		smf::song_meta meta;
+		smf::load(path, evs, err, &meta);
+		std::lock_guard<std::mutex> lock(m_lock);
+		m_meta = std::move(meta);
+	}
+	m_meta_rev.fetch_add(1, std::memory_order_release);
+}
+
 void player::stop()
 {
 	m_quit.store(true, std::memory_order_release);
@@ -554,6 +584,7 @@ void player::run(bridge &br)
 			std::lock_guard<std::mutex> lock(m_lock);
 			m_meta = meta;
 		}
+		m_meta_rev.fetch_add(1, std::memory_order_release);		
 		m_ports_used.store(ports, std::memory_order_relaxed);
 		m_len.store(ok ? events.back().time : 0.0, std::memory_order_relaxed);
 		m_pos.store(0.0, std::memory_order_relaxed);
@@ -565,6 +596,8 @@ void player::run(bridge &br)
 				m_state.store(int(state::chasing), std::memory_order_relaxed);
 				br.send(xg_on, sizeof(xg_on));
 				wait(0.300);   // Даём движку время перестроить эффекты.
+				br.begin_song();
+
 			}
 		};
 		begin_song();
