@@ -182,6 +182,72 @@ std::string shift_jis_to_utf8(const std::string &raw)
 	return std::string();
 #endif
 }
+#ifdef _WIN32
+std::string codepage_to_utf8(const std::string &raw, UINT cp)
+{
+	const int wn = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, raw.data(), int(raw.size()), nullptr, 0);
+	if (wn <= 0)
+		return std::string();
+	std::wstring w(size_t(wn), L'\0');
+	MultiByteToWideChar(cp, 0, raw.data(), int(raw.size()), w.data(), wn);
+	const int un = WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, nullptr, 0, nullptr, nullptr);
+	if (un <= 0)
+		return std::string();
+	std::string out(size_t(un), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, out.data(), un, nullptr, nullptr);
+	return out;
+}
+#endif
+
+bool is_valid_utf8_bytes(const std::string &raw)
+{
+	for (size_t i = 0; i < raw.size();) {
+		const u8 c = u8(raw[i]);
+		const int more = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
+		if (more < 0 || i + size_t(more) + 1 > raw.size())
+			return false;
+		for (int k = 1; k <= more; k++)
+			if ((u8(raw[i + size_t(k)]) & 0xc0) != 0x80)
+				return false;
+		i += size_t(more) + 1;
+	}
+	return true;
+}
+
+std::string decode_lyric_text(const std::string &raw, const std::string &lang_hint)
+{
+	if (raw.empty() || is_valid_utf8_bytes(raw))
+		return raw;
+#ifdef _WIN32
+	if (lang_hint == "JAP") {
+		std::string s = codepage_to_utf8(raw, 932);
+		if (!s.empty()) return s;
+	} else if (lang_hint == "CHI") {
+		std::string s = codepage_to_utf8(raw, 936);
+		if (!s.empty()) return s;
+		s = codepage_to_utf8(raw, 950);
+		if (!s.empty()) return s;
+	} else if (lang_hint == "RUS") {
+		return cp1251_to_utf8(raw);
+	}
+	if (looks_like_cp1251(raw))
+		return cp1251_to_utf8(raw);
+	if (is_valid_shift_jis(raw)) {
+		std::string s = codepage_to_utf8(raw, 932);
+		if (!s.empty()) return s;
+	}
+	{
+		std::string s = codepage_to_utf8(raw, 936);
+		if (!s.empty()) return s;
+		s = codepage_to_utf8(raw, 950);
+		if (!s.empty()) return s;
+	}
+#else
+	(void)lang_hint;
+#endif
+	return cp1251_to_utf8(raw);
+}
+
 
 // Приводит название трека к UTF-8. Если строка уже в UTF-8 — оставляет как есть.
 // Иначе пробует Shift_JIS (японский) и Windows-1251 (кириллица); если не вышло — возвращает пустую строку (отобразится имя файла).
@@ -425,7 +491,16 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 		meta->ppq = div ? div : 480;
 	}
 	// Сначала собираем все треки в виде пар (tick, массив байтов)
-	struct raw { u64 tick; std::vector<u8> bytes; bool tempo; u32 usec; u8 port; };
+	struct raw {
+		u64 tick;
+		std::vector<u8> bytes;
+		bool tempo;
+		u32 usec;
+		u8 port;
+		u8 meta_text_type = 0;
+		std::string text_raw;
+	};
+
 	std::vector<raw> all;
 
 	size_t pos = 8 + be32(&d[4]);
@@ -501,6 +576,11 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 						explicit_port = true;
 					}
 				}
+				if (meta && (type == 0x01 || type == 0x05) && l >= 1 && p + size_t(l) <= end) {
+					std::string txt(reinterpret_cast<const char *>(d + p), size_t(l));
+					all.push_back({ tick, {}, false, 0, port, type, std::move(txt) });
+				}
+				
 				p += size_t(l);
 				continue;
 			}
@@ -544,8 +624,85 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 			}
 			continue;
 		}
+		if (e.meta_text_type != 0) {
+			if (meta) {
+				std::string s = e.text_raw;
+				while (!s.empty() && s.back() == '\0')
+					s.pop_back();
+				if (!s.empty())
+					meta->lyrics.push_back({ sec, e.tick, std::move(s), e.meta_text_type == 0x05, false });
+			}
+			continue;
+		}
+		
 		out.push_back({ sec, e.bytes, e.port });
 	}
+	if (meta && !meta->lyrics.empty()) {
+		std::string lang_hint;
+		bool has_05 = false;
+		for (const auto &item : meta->lyrics) {
+			if (item.new_line)
+				has_05 = true;
+			if (item.text.size() >= 3 && item.text[0] == '@' && (item.text[1] == 'L' || item.text[1] == 'l')) {
+				std::string code = item.text.substr(2);
+				while (!code.empty() && std::isspace(u8(code.back()))) code.pop_back();
+				for (char &c : code) c = char(std::toupper(u8(c)));
+				if (code.rfind("JAP", 0) == 0 || code == "JA") lang_hint = "JAP";
+				else if (code.rfind("CHI", 0) == 0 || code == "ZH") lang_hint = "CHI";
+				else if (code.rfind("RUS", 0) == 0 || code == "RU") lang_hint = "RUS";
+				else if (code.rfind("ENG", 0) == 0 || code == "EN") lang_hint = "ENG";
+			}
+		}
+
+		std::vector<lyric_syllable> raw_items = std::move(meta->lyrics);
+		meta->lyrics.clear();
+		bool pending_new_line = false;
+		bool pending_clear = false;
+
+		for (const auto &item : raw_items) {
+			const bool is_05 = item.new_line;
+			if (has_05 && !is_05 && item.text[0] != '@')
+				continue;
+
+			if (!item.text.empty() && item.text[0] == '@') {
+				if (item.text.size() > 2 && (item.text[1] == 'T' || item.text[1] == 't')) {
+					std::string hdr = decode_lyric_text(item.text.substr(2), lang_hint);
+					while (!hdr.empty() && (hdr.back() == '\r' || hdr.back() == '\n' || hdr.back() == ' '))
+						hdr.pop_back();
+					if (!hdr.empty()) {
+						meta->kar_headers.push_back(hdr);
+						if (meta->title.empty())
+							meta->title = hdr;
+					}
+				}
+				continue;
+			}
+
+			std::string decoded = decode_lyric_text(item.text, lang_hint);
+			std::string clean;
+			clean.reserve(decoded.size());
+			for (size_t i = 0; i < decoded.size(); i++) {
+				const char c = decoded[i];
+				if (c == '\\') {
+					pending_clear = true;
+					pending_new_line = true;
+				} else if (c == '/' || c == '\n') {
+					pending_new_line = true;
+				} else if (c == '\r') {
+					if (i + 1 >= decoded.size() || decoded[i + 1] != '\n')
+						pending_new_line = true;
+				} else {
+					clean.push_back(c);
+				}
+			}
+			if (!clean.empty()) {
+				meta->lyrics.push_back({ item.time, item.tick, std::move(clean), pending_new_line, pending_clear });
+				pending_new_line = false;
+				pending_clear = false;
+			}
+		}
+	}
+	
 	if (meta)
 		meta->format = detect_format(out);
 	normalize_xg_gs_banks(out);
