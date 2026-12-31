@@ -47,6 +47,7 @@ enum bar_window {
 	BAR_SETTINGS = 8, // standalone device/emulation settings
 	BAR_BOARD = 7,  // プラグインボード（gui と、プラグインの窓。issue #221）
 	BAR_KEYBOARD = 9, // 鍵盤だけの窓（gui だけ。issue #212）
+	BAR_KARAOKE = 10, // Окно караоке
 };
 
 // The strip every window shows, in the same order with the same ids.
@@ -65,6 +66,7 @@ inline std::vector<tool_item> window_bar_items(bool with_player = false, bool wi
 		items.push_back({ UI_TEXT(bar_board, "Boards"), BAR_BOARD });
 	if (with_player) {
 		items.push_back({ UI_TEXT(bar_player, "Player"), BAR_PLAYER });
+		items.push_back({ UI_TEXT(bar_karaoke, "Karaoke"), BAR_KARAOKE });		
 		items.push_back({ UI_TEXT(bar_keyboard, "Keyboard"), BAR_KEYBOARD });
 		items.push_back({ UI_TEXT(settings_title, "Settings..."), BAR_SETTINGS });
 	}
