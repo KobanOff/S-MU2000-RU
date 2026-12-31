@@ -284,6 +284,9 @@ public:
 			// Вызов отдельного окна менеджера плейлистов (вместо встроенного попапа)
 		 	if (ImGui::Button(UI_TEXT(ply_mgr_btn, "Playlists...")))
  		xgui::request_playlist_window();
+				ImGui::SameLine();
+		if (ImGui::Button(UI_TEXT(ply_karaoke_btn, "Karaoke...")))
+			xgui::request_karaoke_window();
 
 		// Добавление по введённому пути (работает даже там, где нет системного окна выбора файлов)
 		ImGui::SetNextItemWidth(-fs * 5);
