@@ -50,14 +50,18 @@ public:
 
 		const float base_fs = ImGui::GetFontSize();
 		const int cur_idx = m_play.current();
+		const unsigned cur_rev = m_play.meta_revision();
 		const std::string cur_name = m_play.name();
 		const bool active = m_play.playing();
 		const player::state st = m_play.status();
 
-		if (cur_idx != m_cached_idx || cur_name != m_cached_name) {
+		if (cur_idx != m_cached_idx || cur_rev != m_cached_rev || cur_name != m_cached_name) {
 			m_cached_idx = cur_idx;
+			m_cached_rev = cur_rev;
 			m_cached_name = cur_name;
 			rebuild_lines();
+			m_seek = 0.0f;
+			m_dragging = false;
 		}
 
 		// ---- Верхняя панель управления воспроизведением, тоном, темпом и масштабом
@@ -203,8 +207,7 @@ public:
 		const float h_fit = (avail.y * 0.72f) / (float(page_size) * base_line_h * 1.35f);
 		const float w_fit = (avail.x * 0.88f) / std::max(260.0f, m_max_line_base_w);
 		const float auto_scale = std::clamp(std::min(h_fit, w_fit), 0.7f, 12.0f);
-		const float max_width_scale = std::max(0.7f, (avail.x * 0.94f) / std::max(260.0f, m_max_line_base_w));
-		const float final_scale = std::clamp(std::min(auto_scale * m_user_zoom, max_width_scale), 0.5f, 15.0f);
+		const float final_scale = std::clamp(auto_scale * m_user_zoom, 0.5f, 18.0f);
 
 		ImGui::SetWindowFontScale(final_scale);
 
@@ -450,6 +453,7 @@ private:
 
 	player &m_play;
 	int m_cached_idx = -2;
+	unsigned m_cached_rev = 0;
 	std::string m_cached_name;
 	smf::song_meta m_meta;
 	std::vector<std::string> m_headers;
