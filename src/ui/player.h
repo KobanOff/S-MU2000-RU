@@ -95,6 +95,7 @@ public:
 
 	// ---- 操作
 	void play(int index, bridge &br);    // その曲を頭から
+	void select(int index);              // Выбрать композицию для предпросмотра (без запуска)
 	void next();                         // 次の曲（くり返しの決まりに従う。無ければ止まる）
 	void prev();                         // 2 秒より進んでいれば曲の頭へ、そうでなければ前の曲
 	void pause(bool on);
@@ -123,7 +124,7 @@ public:
 		std::lock_guard<std::mutex> lock(m_lock);
 		return m_meta;
 	}
-
+	unsigned meta_revision() const { return m_meta_rev.load(std::memory_order_acquire); }
 
 private:
 	void run(bridge &br);
@@ -141,6 +142,7 @@ private:
 	std::atomic<bool>  m_playing{false};
 	std::atomic<int>   m_state{0};
 	std::atomic<int>   m_cur{-1};
+	std::atomic<unsigned> m_meta_rev{0}; // Счётчик обновлений текста/метаданных
 	std::atomic<unsigned> m_rev{0};    // revision()
 	std::atomic<int>   m_jump{-1};       // この番号の曲へ（-1 = なし）
 	std::atomic<int>   m_step{0};        // +1 = 次、-1 = 前
