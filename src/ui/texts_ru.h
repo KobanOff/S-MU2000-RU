@@ -653,7 +653,7 @@ inline const ui_texts &ru_texts()
 		.kar_tempo = "Темп",
 		.kar_font_size = "Шрифт",
 		.kar_mode_page = "Страницы",
-		.kar_mode_scroll = "Прокрутка",
+		.kar_mode_scroll = "Построчно",
 		.kar_lines_2 = "2 строки",
 		.kar_lines_4 = "4 строки",
 		.kar_lines_6 = "6 строк",
