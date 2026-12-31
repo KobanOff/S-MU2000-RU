@@ -58,6 +58,14 @@ static const char *const cjk_families[] = {
 
 inline constexpr ImWchar cjk_fullwidth_ranges[] = { 0xFF00, 0xFFEF, 0 };
 inline constexpr ImWchar cjk_english_ranges[] = { 0x20, 0xFF, 0xFF00, 0xFFEF, 0 };
+inline constexpr ImWchar cjk_intl_extra_ranges[] = {
+	0x00A0, 0x024F, // Расширенная латиница (Европа, Турция и др.)
+	0x0600, 0x06FF, // Арабский алфавит
+	0xFB50, 0xFDFF, // Арабские формы представления A
+	0xFE70, 0xFEFF, // Арабские формы представления B
+	0
+};
+
 
 #if defined(_WIN32)
 
@@ -674,18 +682,27 @@ inline ImFont *add_cjk_ui_font(ImFontAtlas *atlas, float px = 16.0f, bool bold =
 	}
 #if defined(_WIN32)
 	{
-		static const char *const cn_files[] = { "msyh.ttc", "msyh.ttf", "simhei.ttf" };
 		const std::string dir = windows_font_dir();
 		if (!dir.empty()) {
-			ImFontConfig cn_cfg;
-			cn_cfg.Flags |= ImFontFlags_NoLoadError;
-			cn_cfg.MergeMode = true;
-			cn_cfg.GlyphRanges = atlas->GetGlyphRangesChineseSimplifiedCommon();
-			for (const char *fn : cn_files) {
-				const std::string p = dir + fn;
-				if (font_file_readable(p) && atlas->AddFontFromFileTTF(p.c_str(), px, &cn_cfg))
-					break;
-			}
+			auto try_merge = [&](const char *const *files, size_t count, const ImWchar *ranges) {
+				ImFontConfig mcfg;
+				mcfg.Flags |= ImFontFlags_NoLoadError;
+				mcfg.MergeMode = true;
+				mcfg.GlyphRanges = ranges;
+				for (size_t i = 0; i < count; i++) {
+					const std::string p = dir + files[i];
+					if (font_file_readable(p) && atlas->AddFontFromFileTTF(p.c_str(), px, &mcfg))
+						break;
+				}
+			};
+			static const char *const cn_files[] = { "msyh.ttc", "msyh.ttf", "simhei.ttf" };
+			try_merge(cn_files, 3, atlas->GetGlyphRangesChineseSimplifiedCommon());
+
+			static const char *const kr_files[] = { "malgun.ttf", "gulim.ttc" };
+			try_merge(kr_files, 2, atlas->GetGlyphRangesKorean());
+
+			static const char *const intl_files[] = { "segoeui.ttf", "tahoma.ttf", "arial.ttf" };
+			try_merge(intl_files, 3, cjk_intl_extra_ranges);
 		}
 	}
 #endif
