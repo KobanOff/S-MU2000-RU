@@ -34,8 +34,8 @@ public:
 		if (get_lang() == lang::ru) return L"S-MU2000 Караоке";
 		return L"S-MU2000 Karaoke";
 	}
-	int default_width() const override  { return 780; }
-	int default_height() const override { return 460; }
+	int default_width() const override  { return 820; }
+	int default_height() const override { return 480; }
 
 	void draw(xg::model &, const xg_snapshot &, bridge &br) override
 	{
@@ -60,7 +60,7 @@ public:
 			rebuild_lines();
 		}
 
-		// ---- Верхняя панель управления 
+		// ---- Верхняя панель управления воспроизведением, тоном, темпом и масштабом
 		const auto list = m_play.list();
 		if (st == player::state::paused) {
 			if (ImGui::Button(UI_TEXT(ply_play, "Play"), ImVec2(base_fs * 4.2f, 0)))
@@ -80,7 +80,7 @@ public:
 			m_play.stop();
 		ImGui::EndDisabled();
 
-		// Тональность (Transpose -12..+12)
+		// Тональность (Transpose -12..+12 полутонов)
 		ImGui::SameLine();
 		ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
 		ImGui::SameLine();
@@ -114,34 +114,35 @@ public:
 			if (ImGui::SmallButton("100%##tmp")) m_play.set_tempo_scale(1.0f);
 		}
 
-		// Размер шрифта
+		// Ручная коррекция размера шрифта поверх умного авторасчёта (60%..150%, 100% = авто)
 		ImGui::SameLine();
 		ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
 		ImGui::SameLine();
 		ImGui::Text("%s:", UI_TEXT(kar_font_size, "Size"));
 		ImGui::SameLine();
-		if (ImGui::SmallButton("-##fs")) m_font_scale = std::max(0.8f, m_font_scale - 0.15f);
+		if (ImGui::SmallButton("-##fs")) m_user_zoom = std::max(0.6f, m_user_zoom - 0.1f);
 		ImGui::SameLine();
-		ImGui::Text("%d%%", int(std::lround(m_font_scale * 100.0f)));
+		ImGui::Text("%d%%", int(std::lround(m_user_zoom * 100.0f)));
 		ImGui::SameLine();
-		if (ImGui::SmallButton("+##fs")) m_font_scale = std::min(3.5f, m_font_scale + 0.15f);
-
-		// Вторая строка настроек: режим отображения и цветовая схема
-		ImGui::SetNextItemWidth(base_fs * 11.0f);
+		if (ImGui::SmallButton("+##fs")) m_user_zoom = std::min(1.5f, m_user_zoom + 0.1f);
+		if (std::abs(m_user_zoom - 1.0f) > 0.01f) {
+			ImGui::SameLine();
+			if (ImGui::SmallButton("100%##fs")) m_user_zoom = 1.0f;
+		}
+		// Вторая строка настроек: режим смены строк, количество строк и цветовая схема
+		ImGui::SetNextItemWidth(base_fs * 11.5f);
 		const std::string mode_items =
 			std::string(UI_TEXT(kar_mode_page, "Pages")) + '\0' +
 			UI_TEXT(kar_mode_scroll, "Scroll") + '\0';
 		ImGui::Combo("##kar_mode", &m_display_mode, mode_items.c_str());
 
-		if (m_display_mode == 0) {
-			ImGui::SameLine();
-			ImGui::SetNextItemWidth(base_fs * 6.5f);
-			const std::string lines_items =
-				std::string(UI_TEXT(kar_lines_2, "2 lines")) + '\0' +
-				UI_TEXT(kar_lines_4, "4 lines") + '\0' +
-				UI_TEXT(kar_lines_6, "6 lines") + '\0';
-			ImGui::Combo("##kar_lines", &m_lines_idx, lines_items.c_str());
-		}
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(base_fs * 6.5f);
+		const std::string lines_items =
+			std::string(UI_TEXT(kar_lines_2, "2 lines")) + '\0' +
+			UI_TEXT(kar_lines_4, "4 lines") + '\0' +
+			UI_TEXT(kar_lines_6, "6 lines") + '\0';
+		ImGui::Combo("##kar_lines", &m_lines_idx, lines_items.c_str());
 
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(base_fs * 10.5f);
@@ -151,7 +152,7 @@ public:
 			UI_TEXT(kar_theme_classic, "Classic Blue") + '\0';
 		ImGui::Combo("##kar_theme", &m_theme, theme_items.c_str());
 
-		// Полоса перемотки
+		// Интерактивная полоса перемотки со временем
 		const double len = m_play.length();
 		const double pos = m_play.position();
 		if (!m_dragging)
@@ -187,33 +188,42 @@ public:
 		}
 
 		ImGui::PushStyleColor(ImGuiCol_ChildBg, bg_col);
-		ImGui::BeginChild("##karaoke_canvas", ImVec2(0, 0), true,
-		                  m_display_mode == 1 ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_NoScrollbar);
+		ImGui::BeginChild("##karaoke_canvas", ImVec2(0, 0), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 		ImGui::PopStyleColor();
 
+		// Подстройка размера шрифта колёсиком мыши с зажатым Ctrl
 		if (ImGui::IsWindowHovered() && ImGui::GetIO().KeyCtrl && ImGui::GetIO().MouseWheel != 0.0f) {
-			m_font_scale = std::clamp(m_font_scale + ImGui::GetIO().MouseWheel * 0.1f, 0.8f, 3.5f);
+			m_user_zoom = std::clamp(m_user_zoom + ImGui::GetIO().MouseWheel * 0.1f, 0.6f, 1.5f);
 		}
 
-		ImGui::SetWindowFontScale(m_font_scale);
+		// Умный расчёт масштаба шрифта под текущие размеры окна и количество строк (работает от маленького окна до 4K+)
+		const ImVec2 avail = ImGui::GetContentRegionAvail();
+		const int page_size = (m_lines_idx == 0) ? 2 : (m_lines_idx == 2 ? 6 : 4);
+		const float base_line_h = std::max(12.0f, ImGui::GetTextLineHeightWithSpacing());
+		const float h_fit = (avail.y * 0.72f) / (float(page_size) * base_line_h * 1.35f);
+		const float w_fit = (avail.x * 0.88f) / std::max(260.0f, m_max_line_base_w);
+		const float auto_scale = std::clamp(std::min(h_fit, w_fit), 0.7f, 12.0f);
+		const float final_scale = std::clamp(auto_scale * m_user_zoom, 0.5f, 15.0f);
+
+		ImGui::SetWindowFontScale(final_scale);
 
 		if (m_lines.empty()) {
 			const char *empty_msg = active
 				? UI_TEXT(kar_no_lyrics, "No karaoke lyrics in this file")
 				: UI_TEXT(ply_idle, "Nothing is playing");
-			const ImVec2 avail = ImGui::GetContentRegionAvail();
 			const ImVec2 ts = ImGui::CalcTextSize(empty_msg);
 			ImGui::SetCursorPos(ImVec2(std::max(12.0f, (avail.x - ts.x) * 0.5f),
 			                           std::max(12.0f, (avail.y - ts.y) * 0.5f)));
 			ImGui::TextColored(idle_col, "%s", empty_msg);
 		} else {
-			draw_lyrics_canvas(pos, active, idle_col, active_col, shadow_col, br);
+			draw_lyrics_canvas(pos, active, page_size, idle_col, active_col, shadow_col, br);
 		}
 
 		ImGui::SetWindowFontScale(1.0f);
 		ImGui::EndChild();
 		ImGui::End();
 	}
+
 private:
 	struct syllable_view {
 		double start = 0.0;
@@ -225,13 +235,16 @@ private:
 		double start = 0.0;
 		double end = 0.0;
 		bool new_page = false;
+		std::string full_text;
 		std::vector<syllable_view> syllables;
 	};
 
+	// Перестраивает список строк и вычисляет ширину самой длинной строки при масштабе 1.0 для умного авторазмера шрифта
 	void rebuild_lines()
 	{
 		m_lines.clear();
 		m_headers.clear();
+		m_max_line_base_w = 260.0f;
 		m_meta = m_play.meta();
 		m_headers = m_meta.kar_headers;
 		if (m_meta.lyrics.empty())
@@ -239,15 +252,16 @@ private:
 
 		const size_t n = m_meta.lyrics.size();
 		lyric_line cur_line;
-		std::string line_accum;
 
 		auto flush_line = [&]() {
 			if (!cur_line.syllables.empty()) {
 				cur_line.start = cur_line.syllables.front().start;
 				cur_line.end = cur_line.syllables.back().end;
+				const float w = ImGui::CalcTextSize(cur_line.full_text.c_str()).x;
+				if (w > m_max_line_base_w)
+					m_max_line_base_w = w;
 				m_lines.push_back(std::move(cur_line));
 				cur_line = lyric_line{};
-				line_accum.clear();
 			}
 		};
 
@@ -256,7 +270,7 @@ private:
 			const double next_t = (i + 1 < n) ? m_meta.lyrics[i + 1].time : (s.time + 1.5);
 			const double dur = std::clamp(next_t - s.time, 0.08, 2.5);
 
-			const bool auto_wrap = (line_accum.size() > 46 && !s.text.empty() && s.text[0] == ' ');
+			const bool auto_wrap = (cur_line.full_text.size() > 54 && !s.text.empty() && s.text[0] == ' ');
 			if ((s.new_line || s.clear_screen || auto_wrap) && !cur_line.syllables.empty())
 				flush_line();
 
@@ -273,12 +287,13 @@ private:
 				continue;
 
 			cur_line.syllables.push_back({ s.time, s.time + dur, txt });
-			line_accum += txt;
+			cur_line.full_text += txt;
 		}
 		flush_line();
 	}
 
-	void draw_lyrics_canvas(double pos, bool active,
+	// Отрисовывает текст караоке в режиме страниц или с плавным опережающим обновлением строк
+	void draw_lyrics_canvas(double pos, bool active, int page_size,
 	                        const ImVec4 &idle_col, const ImVec4 &active_col,
 	                        const ImVec4 &shadow_col, bridge &)
 	{
@@ -290,31 +305,33 @@ private:
 				break;
 		}
 
+		// Определяем, нужно ли показать 4 кружочка отсчёта:
+		// 1) перед самой первой вокальной строкой песни (всегда, независимо от длины вступления);
+		// 2) после инструментального соло или паузы длиннее 3.0 секунд.
 		double next_vocal_start = -1.0;
 		if (active && !m_lines.empty()) {
 			if (pos < m_lines[0].start) {
 				next_vocal_start = m_lines[0].start;
 			} else if (active_line + 1 < int(m_lines.size())) {
 				const double gap = m_lines[size_t(active_line + 1)].start - m_lines[size_t(active_line)].end;
-				if (gap > 3.5 && pos > m_lines[size_t(active_line)].end + 0.5)
+				if (gap >= 3.0 && pos >= m_lines[size_t(active_line)].end + 0.35)
 					next_vocal_start = m_lines[size_t(active_line + 1)].start;
 			}
 		}
 
 		const float line_h = ImGui::GetTextLineHeightWithSpacing() * 1.35f;
 		const ImVec2 avail = ImGui::GetContentRegionAvail();
+		const float total_h = float(page_size) * line_h;
+		const float start_y = std::max(16.0f, (avail.y - total_h) * 0.50f);
+
+		if (next_vocal_start > pos)
+			draw_lead_in(pos, next_vocal_start, avail.x, start_y - line_h * 0.85f, active_col);
 
 		if (m_display_mode == 0) {
-			const int page_size = (m_lines_idx == 0) ? 2 : (m_lines_idx == 2 ? 6 : 4);
+			// Режим «Страницы»: классическая постраничная смена с ранним перелистыванием последней строки
 			int top_line = (active_line / page_size) * page_size;
 			if (active_line % page_size >= page_size - 1 && top_line + page_size < int(m_lines.size()))
 				top_line += page_size - 1;
-
-			const float total_h = float(page_size) * line_h;
-			const float start_y = std::max(16.0f, (avail.y - total_h) * 0.48f);
-
-			if (next_vocal_start > pos)
-				draw_lead_in(pos, next_vocal_start, avail.x, start_y - line_h * 0.85f, active_col);
 
 			for (int row = 0; row < page_size; row++) {
 				const int idx = top_line + row;
@@ -324,24 +341,27 @@ private:
 				                 start_y + float(row) * line_h, idle_col, active_col, shadow_col);
 			}
 		} else {
-			if (next_vocal_start > pos)
-				draw_lead_in(pos, next_vocal_start, avail.x, 12.0f, active_col);
+			// Режим «Построчно» (опережающее обновление строк без скачков экрана):
+			// каждая строка занимает своё фиксированное место (idx % page_size);
+			// как только строка допета и поётся следующая, её место заранее занимает будущая строка.
+			const int total_lines = int(m_lines.size());
+			const int base_page = (active_line / page_size) * page_size;
+			const int cur_slot = active_line % page_size;
 
-			float y = line_h * 1.1f;
-			for (int i = 0; i < int(m_lines.size()); i++) {
-				if (i == active_line && active && !m_dragging) {
-					const float target_scroll = std::max(0.0f, y - avail.y * 0.38f);
-					const float cur_scroll = ImGui::GetScrollY();
-					ImGui::SetScrollY(cur_scroll + (target_scroll - cur_scroll) * 0.15f);
-				}
-				draw_single_line(m_lines[size_t(i)], pos, active, avail.x,
-				                 y, idle_col, active_col, shadow_col);
-				y += line_h;
+			for (int row = 0; row < page_size; row++) {
+				int idx = base_page + row;
+				// Если эта строка уже позади в текущей странице и допета — подставляем на её место следующую фразу
+				if (row < cur_slot && idx + page_size < total_lines && pos >= m_lines[size_t(idx)].end + 0.15)
+					idx += page_size;
+				if (idx >= total_lines)
+					continue;
+				draw_single_line(m_lines[size_t(idx)], pos, active, avail.x,
+				                 start_y + float(row) * line_h, idle_col, active_col, shadow_col);
 			}
-			ImGui::SetCursorPosY(y + line_h);
 		}
 	}
 
+	// Рисует 4 кружочка обратного отсчёта (4 доли такта) перед вступлением вокала
 	void draw_lead_in(double pos, double target_start, float avail_w, float y, const ImVec4 &col)
 	{
 		int bar = 1, beat = 1;
@@ -355,12 +375,10 @@ private:
 		const int dots_left = std::clamp(int(std::ceil(rem / beat_sec)), 1, 4);
 		ImDrawList *dl = ImGui::GetWindowDrawList();
 		const ImVec2 win_pos = ImGui::GetWindowPos();
-		const float scroll_x = ImGui::GetScrollX();
-		const float scroll_y = ImGui::GetScrollY();
 		const float r = ImGui::GetFontSize() * 0.24f;
 		const float step = r * 3.4f;
-		const float cx0 = win_pos.x - scroll_x + (avail_w - step * 3.0f) * 0.5f;
-		const float cy = win_pos.y - scroll_y + y + r;
+		const float cx0 = win_pos.x + (avail_w - step * 3.0f) * 0.5f;
+		const float cy = win_pos.y + std::max(8.0f, y) + r;
 
 		const ImU32 c_on = ImGui::ColorConvertFloat4ToU32(col);
 		const ImU32 c_off = ImGui::ColorConvertFloat4ToU32(ImVec4(col.x, col.y, col.z, 0.22f));
@@ -370,6 +388,7 @@ private:
 		}
 	}
 
+	// Отрисовывает одну строку с тенью, плавной послоговой заливкой и перемоткой по клику на слог
 	void draw_single_line(const lyric_line &line, double pos, bool active,
 	                      float avail_w, float y,
 	                      const ImVec4 &idle_col, const ImVec4 &active_col,
@@ -382,8 +401,6 @@ private:
 		float x = std::max(16.0f, (avail_w - total_w) * 0.5f);
 		ImDrawList *dl = ImGui::GetWindowDrawList();
 		const ImVec2 win_pos = ImGui::GetWindowPos();
-		const float scroll_x = ImGui::GetScrollX();
-		const float scroll_y = ImGui::GetScrollY();
 		const float text_h = ImGui::GetTextLineHeight();
 		const float shadow_off = std::max(1.5f, ImGui::GetFontSize() * 0.06f);
 
@@ -394,7 +411,7 @@ private:
 		for (size_t i = 0; i < line.syllables.size(); i++) {
 			const auto &syl = line.syllables[i];
 			const float w = ImGui::CalcTextSize(syl.text.c_str()).x;
-			const ImVec2 p(win_pos.x - scroll_x + x, win_pos.y - scroll_y + y);
+			const ImVec2 p(win_pos.x + x, win_pos.y + y);
 
 			dl->AddText(ImVec2(p.x + shadow_off, p.y + shadow_off), u_shadow, syl.text.c_str());
 			dl->AddText(p, u_idle, syl.text.c_str());
@@ -437,10 +454,11 @@ private:
 	std::vector<std::string> m_headers;
 	std::vector<lyric_line> m_lines;
 
-	float m_font_scale = 1.65f;
-	int m_display_mode = 0;
-	int m_lines_idx = 1;
-	int m_theme = 0;
+	float m_max_line_base_w = 260.0f;
+	float m_user_zoom = 1.0f;
+	int m_display_mode = 1; // По умолчанию: опережающая построчная замена без резких скачков
+	int m_lines_idx = 1;    // 4 строки
+	int m_theme = 0;        // MU2000 LCD Green
 	float m_seek = 0.0f;
 	bool m_dragging = false;
 };
