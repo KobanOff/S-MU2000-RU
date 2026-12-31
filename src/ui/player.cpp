@@ -495,6 +495,19 @@ bool player::beat(int &bar, int &beat_, double &bpm) const
 	m_meta.bar_beat(position(), bar, beat_, bpm);
 	return true;
 }
+void player::set_transpose(int semitones)
+{
+	semitones = std::clamp(semitones, -12, 12);
+	if (m_transpose.exchange(semitones, std::memory_order_relaxed) != semitones)
+		m_transpose_dirty.store(true, std::memory_order_release);
+}
+
+void player::set_tempo_scale(float scale)
+{
+	scale = std::clamp(scale, 0.5f, 2.0f);
+	m_tempo_scale.store(scale, std::memory_order_relaxed);
+}
+
 
 // ---- Поток воспроизведения: открывает и проигрывает композиции по очереди
 
@@ -614,22 +627,36 @@ void player::run(bridge &br)
 			}
 
 			const auto now = clock::now();
-			pos += std::chrono::duration<double>(now - last).count();
+			const float speed = m_tempo_scale.load(std::memory_order_relaxed);
+			pos += std::chrono::duration<double>(now - last).count() * double(speed);
 			last = now;
 			m_pos.store(std::min(pos, events.back().time), std::memory_order_relaxed);
 
+			if (m_transpose_dirty.exchange(false, std::memory_order_acquire))
+				all_off(br);
+
 			// Отправляем накопившиеся события на соответствующие MIDI-порты A–D
 			const bool fold = m_fold.load(std::memory_order_relaxed);
-			const bool usb = m_usb.load(std::memory_order_relaxed);
+			const bool usb  = m_usb.load(std::memory_order_relaxed);
 			const bool thin = m_thin.load(std::memory_order_relaxed);
+			const int tr = m_transpose.load(std::memory_order_relaxed);
 			while (at < events.size() && events[at].time <= pos) {
 				const smf::event &e = events[at];
 				const int to = smf::mu_port(e.port, fold, usb, br.board_port());
 				at++;
+				u8 buf[4];
+				const u8 *data = e.bytes.data();
+				const size_t sz = e.bytes.size();
+				if (tr != 0 && sz == 3 && ((data[0] & 0xf0) == 0x90 || (data[0] & 0xf0) == 0x80) && (data[0] & 0x0f) != 9) {
+					buf[0] = data[0];
+					buf[1] = u8(std::clamp(int(data[1]) + tr, 0, 127));
+					buf[2] = data[2];
+					data = buf;
+				}
 				if (thin)
-					thinner.event(to, e.bytes.data(), e.bytes.size(), e.time, send);
+					thinner.event(to, data, sz, e.time, send);
 				else
-					send(to, e.bytes.data(), e.bytes.size());
+					send(to, data, sz);
 			}
 			// Отправляем отложенные сообщения pitch bend по истечении интервала GAP
 			const bool done = at >= events.size();
