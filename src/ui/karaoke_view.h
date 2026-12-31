@@ -130,7 +130,7 @@ public:
 		ImGui::SetNextItemWidth(base_fs * 11.0f);
 		const std::string mode_items =
 			std::string(UI_TEXT(kar_mode_page, "Page")) + '\0' +
-			UI_TEXT(kar_mode_scroll, "Teleprompter") + '\0';
+			UI_TEXT(kar_mode_scroll, "Scroll") + '\0';
 		ImGui::Combo("##kar_mode", &m_display_mode, mode_items.c_str());
 
 		if (m_display_mode == 0) {
