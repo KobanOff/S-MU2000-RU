@@ -75,9 +75,13 @@ u16 be16(const u8 *p) { return u16((p[0] << 8) | p[1]); }
 enum class text_encoding {
 	utf8,
 	cp1251,
+	cp866,
+	koi8r,
 	shift_jis,
+	korean,
 	gbk,
 	big5,
+	arabic,
 	latin1
 };
 
@@ -233,108 +237,240 @@ int score_cp1251(const std::string &raw)
 	return cyr_letters * 4 - rare_ctrl * 6;
 }
 
-// Определяет одну единую кодировку для всей композиции (по объединённому тексту заголовка и всех слогов)
-text_encoding detect_song_encoding(const std::string &combined_raw, const std::string &lang_hint)
-{
-	if (combined_raw.empty())
-		return text_encoding::utf8;
-
-	bool has_high = false;
-	for (unsigned char c : combined_raw) {
-		if (c >= 0x80) {
-			has_high = true;
-			break;
-		}
-	}
-	if (!has_high || is_valid_utf8_bytes(combined_raw))
-		return text_encoding::utf8;
-
-	// Явные азиатские и русский теги языка (@L) имеют высший приоритет
-	if (lang_hint == "JAP") return text_encoding::shift_jis;
-	if (lang_hint == "RUS") return text_encoding::cp1251;
-	if (lang_hint == "CHI") return text_encoding::gbk;
-
-	const int s_1251 = score_cp1251(combined_raw);
-	const int s_sjis = score_shift_jis(combined_raw);
-
-	// Не верим тегу @LENG вслепую: многие русские KAR-файлы имеют забытый шаблонный тег @LENG
-	if (s_1251 > 0 && s_1251 >= s_sjis)
-		return text_encoding::cp1251;
-
-	if (s_sjis > 0) {
-#ifdef _WIN32
-		if (!codepage_to_utf8(combined_raw, 932).empty())
-			return text_encoding::shift_jis;
-#else
-		return text_encoding::shift_jis;
-#endif
-	}
-
-	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
-		return text_encoding::latin1;
-
-#ifdef _WIN32
-	if (!codepage_to_utf8(combined_raw, 936).empty())
-		return text_encoding::gbk;
-	if (!codepage_to_utf8(combined_raw, 950).empty())
-		return text_encoding::big5;
-#endif
-
-	return text_encoding::cp1251;
-}
-
-// Переводит старую DOS-кодировку CP866 в UTF-8 (для авторских шапок вроде «Слова:» в старых файлах)
+// Переводит старую DOS-кодировку CP866 в UTF-8
 std::string cp866_to_utf8(const std::string &raw)
 {
 	std::string out;
 	out.reserve(raw.size() * 2);
 	for (unsigned char ch : raw) {
 		if (ch < 0x80) out.push_back(char(ch));
-		else if (ch >= 0x80 && ch <= 0xaf) append_utf8(out, 0x0410 + (ch - 0x80)); // А..Я, а..п
-		else if (ch >= 0xe0 && ch <= 0xef) append_utf8(out, 0x0440 + (ch - 0xe0)); // р..я
-		else if (ch == 0xf0) append_utf8(out, 0x0401); // Ё
-		else if (ch == 0xf1) append_utf8(out, 0x0451); // ё
+		else if (ch >= 0x80 && ch <= 0xaf) append_utf8(out, 0x0410 + (ch - 0x80));
+		else if (ch >= 0xe0 && ch <= 0xef) append_utf8(out, 0x0440 + (ch - 0xe0));
+		else if (ch == 0xf0) append_utf8(out, 0x0401);
+		else if (ch == 0xf1) append_utf8(out, 0x0451);
+		else if (ch == 0xfc) append_utf8(out, 0x2116);
 		else append_utf8(out, 0x0020);
 	}
 	return out;
 }
 
-// Проверяет, похожа ли сырая строка заголовка (с «:» в конце) на DOS CP866 вместо CP1251
-bool looks_like_cp866_header(const std::string &raw)
+// Переводит старую русскую кодировку KOI8-R в UTF-8
+std::string koi8r_to_utf8(const std::string &raw)
 {
-	if (raw.empty() || raw.back() != ':')
-		return false;
-	int cp866_letters = 0;
-	for (size_t i = 0; i + 1 < raw.size(); i++) {
-		const u8 c = u8(raw[i]);
-		if ((c >= 0x80 && c <= 0xaf) || (c >= 0xe0 && c <= 0xf1))
-			cp866_letters++;
-		else if (c != ' ')
-			return false;
+	static const u16 koi_lo[32] = {
+		0x044E, 0x0430, 0x0431, 0x0446, 0x0434, 0x0435, 0x0444, 0x0433,
+		0x0445, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E,
+		0x043F, 0x044F, 0x0440, 0x0441, 0x0442, 0x0443, 0x0436, 0x0432,
+		0x044C, 0x044B, 0x0437, 0x0448, 0x044D, 0x0449, 0x0447, 0x044A
+	};
+	static const u16 koi_hi[32] = {
+		0x042E, 0x0410, 0x0411, 0x0426, 0x0414, 0x0415, 0x0424, 0x0413,
+		0x0425, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E,
+		0x041F, 0x042F, 0x0420, 0x0421, 0x0422, 0x0423, 0x0416, 0x0412,
+		0x042C, 0x042B, 0x0417, 0x0428, 0x042D, 0x0429, 0x0427, 0x042A
+	};
+	std::string out;
+	out.reserve(raw.size() * 2);
+	for (unsigned char ch : raw) {
+		if (ch < 0x80) out.push_back(char(ch));
+		else if (ch >= 0xc0 && ch <= 0xdf) append_utf8(out, koi_lo[ch - 0xc0]);
+		else if (ch >= 0xe0) append_utf8(out, koi_hi[ch - 0xe0]);
+		else if (ch == 0xa3) append_utf8(out, 0x0451);
+		else if (ch == 0xb3) append_utf8(out, 0x0401);
+		else append_utf8(out, 0x0020);
 	}
-	return cp866_letters >= 3;
+	return out;
 }
 
-// Переводит строку в UTF-8 с использованием выбранной кодировки композиции
+// Оценивает вероятность старой DOS-кодировки CP866 по характерным байтам и гласным
+int score_cp866(const std::string &raw)
+{
+	int letters = 0;
+	int vowels = 0;
+	int bad = 0;
+	for (unsigned char c : raw) {
+		if (c < 0x80) continue;
+		if ((c >= 0x80 && c <= 0xaf) || (c >= 0xe0 && c <= 0xf1)) {
+			letters++;
+			if (c == 0x80 || c == 0x85 || c == 0x88 || c == 0x8e || c == 0x93 || c == 0x9b || c == 0x9d || c == 0x9e || c == 0x9f ||
+			    c == 0xa0 || c == 0xa5 || c == 0xa8 || c == 0xae || c == 0xe3 || c == 0xeb || c == 0xed || c == 0xee || c == 0xef || c == 0xf0 || c == 0xf1)
+				vowels++;
+		} else if (c == 0xfc || c == 0xff) {
+			letters++;
+		} else {
+			bad++;
+		}
+	}
+	if (letters == 0) return -100;
+	int bonus = (letters >= 3 && vowels > 0) ? 12 : 0;
+	return letters * 4 + bonus - bad * 8;
+}
+
+// Оценивает вероятность KOI8-R (в KOI8-R строчные буквы в 0xC0..0xDF, заглавные в 0xE0..0xFF)
+int score_koi8r(const std::string &raw)
+{
+	int lower_c0_df = 0;
+	int upper_e0_ff = 0;
+	for (unsigned char c : raw) {
+		if (c >= 0xc0 && c <= 0xdf) lower_c0_df++;
+		else if (c >= 0xe0) upper_e0_ff++;
+	}
+	if (lower_c0_df >= 3 && lower_c0_df > upper_e0_ff * 2)
+		return (lower_c0_df + upper_e0_ff) * 5;
+	return -100;
+}
+
+// Оценивает вероятность корейской кодировки EUC-KR / UHC (CP949)
+int score_korean_uhc(const std::string &raw)
+{
+	int pairs = 0;
+	for (size_t i = 0; i < raw.size();) {
+		const u8 c = u8(raw[i]);
+		if (c < 0x80) {
+			i++;
+		} else if (c >= 0x81 && c <= 0xfe) {
+			if (i + 1 >= raw.size()) return -100;
+			const u8 c2 = u8(raw[i + 1]);
+			if (!((c2 >= 0x41 && c2 <= 0x5a) || (c2 >= 0x61 && c2 <= 0x7a) || (c2 >= 0x81 && c2 <= 0xfe)))
+				return -100;
+			if (c >= 0xb0 && c <= 0xc8 && c2 >= 0xa1) pairs += 3;
+			else pairs += 1;
+			i += 2;
+		} else {
+			return -100;
+		}
+	}
+	return pairs * 2;
+}
+
+// Определяет кодировку для произвольного фрагмента текста или заголовка
+text_encoding detect_text_encoding(const std::string &raw, const std::string &lang_hint)
+{
+	if (raw.empty())
+		return text_encoding::utf8;
+
+	bool has_high = false;
+	for (unsigned char c : raw) {
+		if (c >= 0x80) {
+			has_high = true;
+			break;
+		}
+	}
+	if (!has_high || is_valid_utf8_bytes(raw))
+		return text_encoding::utf8;
+
+	if (lang_hint == "JAP") return text_encoding::shift_jis;
+	if (lang_hint == "KOR") return text_encoding::korean;
+	if (lang_hint == "CHI") return text_encoding::gbk;
+	if (lang_hint == "ARA") return text_encoding::arabic;
+
+	const int s_1251 = score_cp1251(raw);
+	const int s_866  = score_cp866(raw);
+	const int s_koi  = score_koi8r(raw);
+	const int s_sjis = score_shift_jis(raw);
+	const int s_kor  = score_korean_uhc(raw);
+
+	if (s_koi > s_1251 && s_koi > s_866 && s_koi > 0)
+		return text_encoding::koi8r;
+
+	if (s_866 > s_1251 && s_866 >= s_sjis && s_866 > 0)
+		return text_encoding::cp866;
+
+	if (s_1251 > 0 && s_1251 >= s_sjis && s_1251 >= s_kor)
+		return text_encoding::cp1251;
+
+	if (s_sjis > 0 && s_sjis >= s_kor) {
+#ifdef _WIN32
+		if (!codepage_to_utf8(raw, 932).empty())
+			return text_encoding::shift_jis;
+#else
+		return text_encoding::shift_jis;
+#endif
+	}
+
+	if (s_kor > 0) {
+#ifdef _WIN32
+		if (!codepage_to_utf8(raw, 949).empty())
+			return text_encoding::korean;
+#else
+		return text_encoding::korean;
+#endif
+	}
+
+#ifdef _WIN32
+	if (!codepage_to_utf8(raw, 936).empty())
+		return text_encoding::gbk;
+	if (!codepage_to_utf8(raw, 950).empty())
+		return text_encoding::big5;
+#endif
+
+	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
+		return text_encoding::latin1;
+
+	return text_encoding::cp1251;
+}
+
+// Очищает строку заголовка от управляющих символов и проверяет читаемость
+std::string sanitize_title_utf8(const std::string &s)
+{
+	std::string out;
+	out.reserve(s.size());
+	bool has_alnum = false;
+	for (size_t i = 0; i < s.size();) {
+		const u8 c = u8(s[i]);
+		if (c < 0x80) {
+			if (c >= 0x20 && c != 0x7f) {
+				out.push_back(char(c));
+				if (std::isalnum(c))
+					has_alnum = true;
+			}
+			i++;
+		} else {
+			const int more = (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
+			if (more < 0 || i + size_t(more) + 1 > s.size())
+				return std::string();
+			out.append(s, i, size_t(more) + 1);
+			has_alnum = true;
+			i += size_t(more) + 1;
+		}
+	}
+	while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+		out.pop_back();
+	size_t start = 0;
+	while (start < out.size() && (out[start] == ' ' || out[start] == '\t'))
+		start++;
+	if (start > 0)
+		out.erase(0, start);
+	return has_alnum ? out : std::string();
+}
+
+// Переводит строку в UTF-8 с использованием выбранной кодировки
 std::string convert_with_encoding(const std::string &raw, text_encoding enc)
 {
 	if (raw.empty())
 		return std::string();
-	// Убираем маркер порядка байтов UTF-8 (BOM), если он присутствует в начале строки
 	if (raw.size() >= 3 && u8(raw[0]) == 0xef && u8(raw[1]) == 0xbb && u8(raw[2]) == 0xbf)
 		return raw.substr(3);
-
-	if (enc == text_encoding::cp1251 && looks_like_cp866_header(raw))
-		return cp866_to_utf8(raw);
 
 	switch (enc) {
 	case text_encoding::utf8:
 		return is_valid_utf8_bytes(raw) ? raw : cp1251_to_utf8(raw);
 	case text_encoding::cp1251:
 		return cp1251_to_utf8(raw);
+	case text_encoding::cp866:
+		return cp866_to_utf8(raw);
+	case text_encoding::koi8r:
+		return koi8r_to_utf8(raw);
 	case text_encoding::shift_jis: {
 #ifdef _WIN32
 		std::string s = codepage_to_utf8(raw, 932);
+		if (!s.empty()) return s;
+#endif
+		return cp1251_to_utf8(raw);
+	}
+	case text_encoding::korean: {
+#ifdef _WIN32
+		std::string s = codepage_to_utf8(raw, 949);
 		if (!s.empty()) return s;
 #endif
 		return cp1251_to_utf8(raw);
@@ -349,6 +485,13 @@ std::string convert_with_encoding(const std::string &raw, text_encoding enc)
 	case text_encoding::big5: {
 #ifdef _WIN32
 		std::string s = codepage_to_utf8(raw, 950);
+		if (!s.empty()) return s;
+#endif
+		return cp1251_to_utf8(raw);
+	}
+	case text_encoding::arabic: {
+#ifdef _WIN32
+		std::string s = codepage_to_utf8(raw, 1256);
 		if (!s.empty()) return s;
 #endif
 		return cp1251_to_utf8(raw);
@@ -835,10 +978,12 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				combined_raw += item.text.substr(2);
 		}
 
-		const text_encoding song_enc = detect_song_encoding(combined_raw, lang_hint);
+		const text_encoding song_enc = detect_text_encoding(combined_raw, lang_hint);
 
-		if (!raw_track_title.empty())
-			meta->title = convert_with_encoding(raw_track_title, song_enc);
+		if (!raw_track_title.empty()) {
+			const text_encoding title_enc = detect_text_encoding(raw_track_title, std::string());
+			meta->title = sanitize_title_utf8(convert_with_encoding(raw_track_title, title_enc));
+		}
 
 		// 2. Перекодируем слоги в единой кодировке композиции, выделяем заголовки @T и переносы строк
 		if (!meta->lyrics.empty()) {
