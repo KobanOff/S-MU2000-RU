@@ -64,7 +64,9 @@ public:
 		if (active && cur >= 0 && cur < int(list.size()))
 			m_selected = cur;
 		const int shown_idx = active ? cur : (m_selected >= 0 ? m_selected : cur);
-
+		if (!active && shown_idx >= 0 && shown_idx != cur)
+			m_play.select(shown_idx);
+		
 		if (shown_idx >= 0 && shown_idx < int(list.size())) {
 			const player::entry &e = list[size_t(shown_idx)];
 			ImGui::TextUnformatted(e.title.empty() ? e.name.c_str() : e.title.c_str());
