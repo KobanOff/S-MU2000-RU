@@ -249,16 +249,15 @@ text_encoding detect_song_encoding(const std::string &combined_raw, const std::s
 	if (!has_high || is_valid_utf8_bytes(combined_raw))
 		return text_encoding::utf8;
 
-	// Явный мета-тег языка (@L) в KAR-файле имеет наивысший приоритет
+	// Явные азиатские и русский теги языка (@L) имеют высший приоритет
 	if (lang_hint == "JAP") return text_encoding::shift_jis;
 	if (lang_hint == "RUS") return text_encoding::cp1251;
 	if (lang_hint == "CHI") return text_encoding::gbk;
-	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
-		return text_encoding::latin1;
 
 	const int s_1251 = score_cp1251(combined_raw);
 	const int s_sjis = score_shift_jis(combined_raw);
 
+	// Не верим тегу @LENG вслепую: многие русские KAR-файлы имеют забытый шаблонный тег @LENG
 	if (s_1251 > 0 && s_1251 >= s_sjis)
 		return text_encoding::cp1251;
 
@@ -271,6 +270,9 @@ text_encoding detect_song_encoding(const std::string &combined_raw, const std::s
 #endif
 	}
 
+	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
+		return text_encoding::latin1;
+
 #ifdef _WIN32
 	if (!codepage_to_utf8(combined_raw, 936).empty())
 		return text_encoding::gbk;
@@ -281,6 +283,38 @@ text_encoding detect_song_encoding(const std::string &combined_raw, const std::s
 	return text_encoding::cp1251;
 }
 
+// Переводит старую DOS-кодировку CP866 в UTF-8 (для авторских шапок вроде «Слова:» в старых файлах)
+std::string cp866_to_utf8(const std::string &raw)
+{
+	std::string out;
+	out.reserve(raw.size() * 2);
+	for (unsigned char ch : raw) {
+		if (ch < 0x80) out.push_back(char(ch));
+		else if (ch >= 0x80 && ch <= 0xaf) append_utf8(out, 0x0410 + (ch - 0x80)); // А..Я, а..п
+		else if (ch >= 0xe0 && ch <= 0xef) append_utf8(out, 0x0440 + (ch - 0xe0)); // р..я
+		else if (ch == 0xf0) append_utf8(out, 0x0401); // Ё
+		else if (ch == 0xf1) append_utf8(out, 0x0451); // ё
+		else append_utf8(out, 0x0020);
+	}
+	return out;
+}
+
+// Проверяет, похожа ли сырая строка заголовка (с «:» в конце) на DOS CP866 вместо CP1251
+bool looks_like_cp866_header(const std::string &raw)
+{
+	if (raw.empty() || raw.back() != ':')
+		return false;
+	int cp866_letters = 0;
+	for (size_t i = 0; i + 1 < raw.size(); i++) {
+		const u8 c = u8(raw[i]);
+		if ((c >= 0x80 && c <= 0xaf) || (c >= 0xe0 && c <= 0xf1))
+			cp866_letters++;
+		else if (c != ' ')
+			return false;
+	}
+	return cp866_letters >= 3;
+}
+
 // Переводит строку в UTF-8 с использованием выбранной кодировки композиции
 std::string convert_with_encoding(const std::string &raw, text_encoding enc)
 {
@@ -289,6 +323,9 @@ std::string convert_with_encoding(const std::string &raw, text_encoding enc)
 	// Убираем маркер порядка байтов UTF-8 (BOM), если он присутствует в начале строки
 	if (raw.size() >= 3 && u8(raw[0]) == 0xef && u8(raw[1]) == 0xbb && u8(raw[2]) == 0xbf)
 		return raw.substr(3);
+
+	if (enc == text_encoding::cp1251 && looks_like_cp866_header(raw))
+		return cp866_to_utf8(raw);
 
 	switch (enc) {
 	case text_encoding::utf8:
@@ -320,6 +357,25 @@ std::string convert_with_encoding(const std::string &raw, text_encoding enc)
 		return latin1_to_utf8(raw);
 	}
 	return cp1251_to_utf8(raw);
+}
+
+// Проверяет, является ли строка техническим названием MIDI-дорожки на нулевом тике (Brass, Guitar, Drums, TEXT и т.п.)
+bool is_track_instrument_label(const std::string &s)
+{
+	std::string low;
+	for (char c : s) {
+		if (!std::isspace(u8(c)) && !std::isdigit(u8(c)) && c != '.' && c != '-' && c != '_')
+			low.push_back(char(std::tolower(u8(c))));
+	}
+	static const char *const names[] = {
+		"text", "lyric", "lyrics", "karaoke", "brass", "guitar", "acc", "accompaniment",
+		"xylophone", "pad", "solo", "drums", "drum", "synth", "bass", "piano", "strings",
+		"lead", "voice", "melody", "track", "channel", "organ", "flute", "sax", "chords"
+	};
+	for (const char *w : names)
+		if (low == w)
+			return true;
+	return false;
 }
 
 // Проверяет, является ли строка служебным разделителем вступления (например, «%-%-%-%-», «---», «***»)
@@ -363,6 +419,26 @@ size_t utf8_char_count(const std::string &s)
 		n++;
 	}
 	return n;
+}
+
+// Проверяет, начинается ли строка с заглавной буквы (латиница или кириллица UTF-8)
+bool starts_with_uppercase(const std::string &s)
+{
+	size_t i = 0;
+	while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '"' || s[i] == '\'' || s[i] == '(' || s[i] == '-'))
+		i++;
+	if (i >= s.size())
+		return false;
+	const u8 c = u8(s[i]);
+	if (c < 0x80)
+		return c >= 'A' && c <= 'Z';
+	if (i + 1 < s.size()) {
+		const u8 c2 = u8(s[i + 1]);
+		// Кириллица А..Я (0xD0 0x90..0xAF) и Ё (0xD0 0x81)
+		if (c == 0xd0 && ((c2 >= 0x90 && c2 <= 0xaf) || c2 == 0x81))
+			return true;
+	}
+	return false;
 }
 
 // Проверяет, заканчивается ли строка знаком завершения фразы (. ! ? : ;)
@@ -823,7 +899,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				}
 			}
 
-			// 3. Группируем слоги в строки, отфильтровываем мусорные разделители и склеиваем короткие обрывки
+			// 3. Группируем слоги в строки, отфильтровываем служебный мусор и склеиваем короткие обрывки со строчной буквы
 			if (!meta->lyrics.empty()) {
 				struct raw_line {
 					std::vector<lyric_syllable> syls;
@@ -846,10 +922,21 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				for (auto &ln : lines) {
 					if (is_garbage_divider(ln.full_text))
 						continue;
-					filtered.push_back(std::move(ln));
+					// Отбрасываем технические названия дорожек (Brass, Guitar, Drums, TEXT) на нулевом тике
+					if (!ln.syls.empty() && ln.syls.front().tick == 0 && is_track_instrument_label(ln.full_text))
+						continue;
+					// Если первый слог на нулевом тике склеился с маркером "TEXT" (например "TEXTЧао"), отрезаем "TEXT"
+					if (!ln.syls.empty() && ln.syls.front().tick == 0 &&
+					    ln.syls.front().text.size() > 4 &&
+					    (ln.syls.front().text.rfind("TEXT", 0) == 0 || ln.syls.front().text.rfind("Text", 0) == 0)) {
+						ln.syls.front().text.erase(0, 4);
+						ln.full_text.erase(0, 4);
+					}
+					if (!ln.full_text.empty())
+						filtered.push_back(std::move(ln));
 				}
 
-				// Склеиваем соседние короткие строки без знаков конца предложения в цельные фразы
+				// Склеиваем соседние короткие строки только если следующая начинается со строчной буквы
 				std::vector<raw_line> merged;
 				merged.reserve(filtered.size());
 				for (size_t i = 0; i < filtered.size(); i++) {
@@ -865,6 +952,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 
 					const bool can_merge =
 						!cur.clear_before &&
+						!starts_with_uppercase(cur.full_text) &&
 						prev_len > 0 && prev_len <= 24 &&
 						cur_len > 0 && (prev_len + 1 + cur_len) <= 44 &&
 						!ends_with_sentence_punct(prev.full_text) &&
