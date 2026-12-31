@@ -203,7 +203,8 @@ public:
 		const float h_fit = (avail.y * 0.72f) / (float(page_size) * base_line_h * 1.35f);
 		const float w_fit = (avail.x * 0.88f) / std::max(260.0f, m_max_line_base_w);
 		const float auto_scale = std::clamp(std::min(h_fit, w_fit), 0.7f, 12.0f);
-		const float final_scale = std::clamp(auto_scale * m_user_zoom, 0.5f, 15.0f);
+		const float max_width_scale = std::max(0.7f, (avail.x * 0.94f) / std::max(260.0f, m_max_line_base_w));
+		const float final_scale = std::clamp(std::min(auto_scale * m_user_zoom, max_width_scale), 0.5f, 15.0f);
 
 		ImGui::SetWindowFontScale(final_scale);
 
@@ -341,20 +342,20 @@ private:
 				                 start_y + float(row) * line_h, idle_col, active_col, shadow_col);
 			}
 		} else {
-			// Режим «Построчно» (опережающее обновление строк без скачков экрана):
-			// каждая строка занимает своё фиксированное место (idx % page_size);
-			// как только строка допета и поётся следующая, её место заранее занимает будущая строка.
+			// Режим «Построчно» (телесуфлёр со сдвигом вверх):
+			// строки всегда идут строго по порядку сверху вниз; как только строка допета,
+			// весь блок плавно сдвигается на 1 строку вверх, открывая следующую фразу снизу.
 			const int total_lines = int(m_lines.size());
-			const int base_page = (active_line / page_size) * page_size;
-			const int cur_slot = active_line % page_size;
+			int top_line = active_line;
+			if (top_line > 0 && pos < m_lines[size_t(active_line)].start + 0.25)
+				top_line = active_line - 1;
+			if (total_lines > page_size && top_line > total_lines - page_size)
+				top_line = total_lines - page_size;
 
 			for (int row = 0; row < page_size; row++) {
-				int idx = base_page + row;
-				// Если эта строка уже позади в текущей странице и допета — подставляем на её место следующую фразу
-				if (row < cur_slot && idx + page_size < total_lines && pos >= m_lines[size_t(idx)].end + 0.15)
-					idx += page_size;
+				const int idx = top_line + row;
 				if (idx >= total_lines)
-					continue;
+					break;
 				draw_single_line(m_lines[size_t(idx)], pos, active, avail.x,
 				                 start_y + float(row) * line_h, idle_col, active_col, shadow_col);
 			}
