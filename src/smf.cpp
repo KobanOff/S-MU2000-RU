@@ -221,20 +221,23 @@ int score_shift_jis(const std::string &raw)
 int score_cp1251(const std::string &raw)
 {
 	int cyr_letters = 0;
+	int upper_e0_ff = 0;
 	int rare_ctrl = 0;
 	for (size_t i = 0; i < raw.size(); i++) {
 		const u8 c = u8(raw[i]);
 		if (c >= 0xc0 || c == 0xa8 || c == 0xb8) {
 			cyr_letters++;
+			if (c >= 0xe0) upper_e0_ff++;
 		} else if (c >= 0x80 && c < 0xc0) {
-			// В русском тексте в диапазоне 0x80..0xBF обычно встречаются только тире, кавычки, многоточие и знак №
-			if (c == 0x96 || c == 0x97 || c == 0xab || c == 0xbb || c == 0xb9 || c == 0x85)
+			// Тире, кавычки, многоточие, неразрывный пробел, знак №
+			if (c == 0x84 || c == 0x85 || c == 0x93 || c == 0x94 || c == 0x96 || c == 0x97 || c == 0xa0 || c == 0xab || c == 0xbb || c == 0xb9)
 				cyr_letters++;
 			else
 				rare_ctrl++;
 		}
 	}
-	return cyr_letters * 4 - rare_ctrl * 6;
+	int bonus = (upper_e0_ff >= 2) ? 10 : 0;
+	return cyr_letters * 4 + bonus - rare_ctrl * 2;
 }
 
 // Переводит старую DOS-кодировку CP866 в UTF-8
@@ -286,12 +289,16 @@ std::string koi8r_to_utf8(const std::string &raw)
 int score_cp866(const std::string &raw)
 {
 	int letters = 0;
+	int lower_a0_af = 0;
+	int lower_e0_ef = 0;
 	int vowels = 0;
 	int bad = 0;
 	for (unsigned char c : raw) {
 		if (c < 0x80) continue;
 		if ((c >= 0x80 && c <= 0xaf) || (c >= 0xe0 && c <= 0xf1)) {
 			letters++;
+			if (c >= 0xa0 && c <= 0xaf) lower_a0_af++;
+			if (c >= 0xe0 && c <= 0xef) lower_e0_ef++;
 			if (c == 0x80 || c == 0x85 || c == 0x88 || c == 0x8e || c == 0x93 || c == 0x9b || c == 0x9d || c == 0x9e || c == 0x9f ||
 			    c == 0xa0 || c == 0xa5 || c == 0xa8 || c == 0xae || c == 0xe3 || c == 0xeb || c == 0xed || c == 0xee || c == 0xef || c == 0xf0 || c == 0xf1)
 				vowels++;
@@ -301,9 +308,9 @@ int score_cp866(const std::string &raw)
 			bad++;
 		}
 	}
-	if (letters == 0) return -100;
-	int bonus = (letters >= 3 && vowels > 0) ? 12 : 0;
-	return letters * 4 + bonus - bad * 8;
+	if (letters == 0 || bad > 0) return -100;
+	int bonus = (letters >= 3 && vowels > 0 && (lower_a0_af > 0 || lower_e0_ef > 0)) ? 14 : 0;
+	return letters * 4 + bonus;
 }
 
 // Оценивает вероятность KOI8-R (в KOI8-R строчные буквы в 0xC0..0xDF, заглавные в 0xE0..0xFF)
@@ -968,8 +975,10 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				while (!code.empty() && std::isspace(u8(code.back()))) code.pop_back();
 				for (char &c : code) c = char(std::toupper(u8(c)));
 				if (code.rfind("JAP", 0) == 0 || code == "JA") lang_hint = "JAP";
+				else if (code.rfind("KOR", 0) == 0 || code == "KO") lang_hint = "KOR";
 				else if (code.rfind("CHI", 0) == 0 || code == "ZH") lang_hint = "CHI";
 				else if (code.rfind("RUS", 0) == 0 || code == "RU") lang_hint = "RUS";
+				else if (code.rfind("ARA", 0) == 0 || code == "AR") lang_hint = "ARA";
 				else if (code.rfind("ENG", 0) == 0 || code == "EN") lang_hint = "ENG";
 			}
 			if (!item.text.empty() && item.text[0] != '@')
