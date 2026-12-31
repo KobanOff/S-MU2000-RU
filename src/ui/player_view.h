@@ -58,21 +58,39 @@ public:
 		const player::state st = m_play.status();
 		const bool active = m_play.playing();
 
-		// ---- Текущий трек (или // ---- Текущая композиция)
-		if (active && cur >= 0 && cur < int(list.size())) {
-			const player::entry &e = list[size_t(cur)];
+		// ---- Текущая композиция
+		if (m_selected >= int(list.size()))
+			m_selected = list.empty() ? -1 : int(list.size()) - 1;
+		if (active && cur >= 0 && cur < int(list.size()))
+			m_selected = cur;
+		const int shown_idx = active ? cur : (m_selected >= 0 ? m_selected : cur);
+
+		if (shown_idx >= 0 && shown_idx < int(list.size())) {
+			const player::entry &e = list[size_t(shown_idx)];
 			ImGui::TextUnformatted(e.title.empty() ? e.name.c_str() : e.title.c_str());
 			if (!e.title.empty()) {
 				ImGui::SameLine();
 				ImGui::TextDisabled("%s", e.name.c_str());
 			}
+			if (!active) {
+				ImGui::SameLine();
+				ImGui::TextDisabled("(%s)", UI_TEXT(ply_idle, "Nothing is playing"));
+			}
 		} else {
 			ImGui::TextDisabled("%s", UI_TEXT(ply_idle, "Nothing is playing"));
 		}
 
-		// ---- Управление (или // ---- Кнопки управления)
-		if (ImGui::Button(UI_TEXT(ply_prev, "Prev"), ImVec2(fs * 3.5f, 0)))
-			m_play.prev();
+		// ---- Кнопки управления
+		ImGui::BeginDisabled(list.empty());
+		if (ImGui::Button(UI_TEXT(ply_prev, "Prev"), ImVec2(fs * 3.5f, 0))) {
+			if (active) {
+				m_play.prev();
+			} else if (!list.empty()) {
+				const int base = (m_selected >= 0) ? m_selected : (cur >= 0 ? cur : 0);
+				m_selected = (base - 1 + int(list.size())) % int(list.size());
+			}
+		}
+		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (st == player::state::paused) {
 			if (ImGui::Button(UI_TEXT(ply_play, "Play"), ImVec2(fs * 4.5f, 0)))
@@ -82,8 +100,12 @@ public:
 				m_play.pause(true);
 		} else {
 			ImGui::BeginDisabled(list.empty());
-			if (ImGui::Button(UI_TEXT(ply_play, "Play"), ImVec2(fs * 4.5f, 0)))
-				m_play.play(cur >= 0 && cur < int(list.size()) ? cur : 0, br);
+			if (ImGui::Button(UI_TEXT(ply_play, "Play"), ImVec2(fs * 4.5f, 0))) {
+				const int start_idx = (m_selected >= 0 && m_selected < int(list.size()))
+					? m_selected
+					: (cur >= 0 && cur < int(list.size()) ? cur : 0);
+				m_play.play(start_idx, br);
+			}
 			ImGui::EndDisabled();
 		}
 		ImGui::SameLine();
@@ -92,8 +114,16 @@ public:
 			m_play.stop();
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		if (ImGui::Button(UI_TEXT(ply_next, "Next"), ImVec2(fs * 3.5f, 0)))
-			m_play.next();
+		ImGui::BeginDisabled(list.empty());
+		if (ImGui::Button(UI_TEXT(ply_next, "Next"), ImVec2(fs * 3.5f, 0))) {
+			if (active) {
+				m_play.next();
+			} else if (!list.empty()) {
+				const int base = (m_selected >= 0) ? m_selected : (cur >= 0 ? cur : -1);
+				m_selected = (base + 1) % int(list.size());
+			}
+		}
+		ImGui::EndDisabled();
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(fs * 9);
 		int mode = int(m_play.loop());
@@ -219,11 +249,13 @@ public:
 				ImGui::TableNextColumn();
 				char num[16];
 				std::snprintf(num, sizeof(num), "%d", i + 1);
-				const bool is_cur = i == cur;
+				const bool is_cur = (i == shown_idx);
 				if (ImGui::Selectable(num, is_cur, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap |
-				                                   ImGuiSelectableFlags_AllowDoubleClick) &&
-				    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-					play_now = i;
+				                                   ImGuiSelectableFlags_AllowDoubleClick)) {
+					m_selected = i;
+					if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+						play_now = i;
+				}
 				if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
 					ImGui::SetDragDropPayload("smu_song", &i, sizeof(i));
 					ImGui::TextUnformatted(e.title.empty() ? e.name.c_str() : e.title.c_str());
@@ -701,6 +733,7 @@ private:
 	}
 
 	player &m_play;
+	int m_selected = -1;
 	float m_seek = 0;
 	bool m_dragging = false;
 	char m_path[1024] = {};
