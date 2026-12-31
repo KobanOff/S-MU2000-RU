@@ -48,6 +48,15 @@ inline int mu_port(u8 port, bool fold, bool usb = false, bool board = false)
 int port_from_track_name(const std::string &name);
 
 // 曲の見出しと、時間の目盛り（プレイヤーの表示と頭出し用）
+// Слог караоке (извлечённый из мета-сообщений 0x05 Lyric или 0x01 Text)
+struct lyric_syllable {
+	double time = 0.0;         // Время начала слога в секундах
+	u64 tick = 0;              // Позиция в тиках MIDI
+	std::string text;          // Текст слога в UTF-8
+	bool new_line = false;     // Начать с новой строки ('/' или '\n')
+	bool clear_screen = false; // Очистить экран / новый куплет ('\')
+};
+
 struct tempo_point { double time; u64 tick; double bpm; };   // この時刻・tick から、この速さ
 struct sig_point { u64 tick; int num, den; };                // この tick から、この拍子
 struct song_meta {
@@ -58,6 +67,9 @@ struct song_meta {
 	int ppq = 480;
 	std::vector<tempo_point> tempo;   // 時刻の順。頭に必ず 1 つある（無指定なら 120）
 	std::vector<sig_point> sig;       // 拍子の順。空なら 4/4
+	std::vector<std::string> kar_headers;   // Заголовки @T (название, автор) в UTF-8
+	std::vector<lyric_syllable> lyrics;     // Синхронизированный текст караоке
+
 	// その時刻の小節（1 から）・拍（1 から）・テンポ
 	void bar_beat(double sec, int &bar, int &beat, double &bpm) const;
 };
