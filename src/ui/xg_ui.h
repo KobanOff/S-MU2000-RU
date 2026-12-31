@@ -340,6 +340,10 @@ void headers_with_help(int columns, const char *const *keys);
 inline bool &playlist_window_flag() { static bool f = false; return f; }
 inline void request_playlist_window() { playlist_window_flag() = true; }
 inline bool take_playlist_window_request() { const bool v = playlist_window_flag(); playlist_window_flag() = false; return v; }
+// ---- Отдельное окно караоке (вызывается кнопкой «Караоке…» из MIDI-плеера)
+inline bool &karaoke_window_flag() { static bool f = false; return f; }
+inline void request_karaoke_window() { karaoke_window_flag() = true; }
+inline bool take_karaoke_window_request() { const bool v = karaoke_window_flag(); karaoke_window_flag() = false; return v; }
 
 } // namespace xgui
 } // namespace ui
