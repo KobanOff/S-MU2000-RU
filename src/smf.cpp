@@ -5,11 +5,10 @@
 #include "compat/cli_text.h"
 #include "smf.h"
 
-#include <cmath>
-
 #include <algorithm>
-#include <cstdio>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #ifdef _WIN32
@@ -24,6 +23,8 @@
 
 namespace smf {
 
+// Определяет номер порта (0..3 для A..D) по названию MIDI-трека.
+// Возвращает -1, если название трека не содержит указания порта.
 int port_from_track_name(const std::string &raw)
 {
 	std::string s;
@@ -46,8 +47,7 @@ int port_from_track_name(const std::string &raw)
 		return -1;
 	const int port = s[i++] - 'a';
 	sep();
-		// Дальше должно быть либо пусто (только форма вида «PartA»), либо номер канала 1–16
-
+	// Дальше должно быть либо пусто (только форма вида «PartA»), либо номер канала 1–16
 	if (i == s.size())
 		return part ? port : -1;
 	int n = 0, digits = 0;
@@ -67,9 +67,21 @@ int port_from_track_name(const std::string &raw)
 }
 
 namespace {
+// Чтение 32-битного и 16-битного целого в формате Big-Endian
 u32 be32(const u8 *p) { return (u32(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
 u16 be16(const u8 *p) { return u16((p[0] << 8) | p[1]); }
 
+// Поддерживаемые кодировки текста и заголовков внутри MIDI/KAR файлов
+enum class text_encoding {
+	utf8,
+	cp1251,
+	shift_jis,
+	gbk,
+	big5,
+	latin1
+};
+
+// Кодирует одну кодовую точку Unicode (cp) в последовательность байтов UTF-8
 void append_utf8(std::string &out, u32 cp)
 {
 	if (cp < 0x80) {
@@ -89,6 +101,7 @@ void append_utf8(std::string &out, u32 cp)
 	}
 }
 
+// Переводит строку из однобайтовой кодировки Windows-1251 (кириллица) в UTF-8
 std::string cp1251_to_utf8(const std::string &raw)
 {
 	static const u16 table[128] = {
@@ -112,79 +125,34 @@ std::string cp1251_to_utf8(const std::string &raw)
 	std::string out;
 	out.reserve(raw.size() * 2);
 	for (unsigned char ch : raw) {
-		if (ch < 0x80) {
-			if (ch >= 0x20)
-				out.push_back(char(ch));
-		} else {
+		if (ch < 0x80)
+			out.push_back(char(ch));
+		else
 			append_utf8(out, table[ch - 0x80]);
-		}
 	}
 	return out;
 }
 
-bool is_valid_shift_jis(const std::string &raw)
+// Переводит западноевропейскую кодировку ISO-8859-1 (Latin-1) в UTF-8
+std::string latin1_to_utf8(const std::string &raw)
 {
-	bool has_mb = false;
-	for (size_t i = 0; i < raw.size();) {
-		const u8 c = u8(raw[i]);
-		if (c < 0x80) {
-			if (c < 0x20 && c != '\t')
-				return false;
-			i++;
-		} else if (c >= 0xa1 && c <= 0xdf) {
-			// Half-width katakana
-			has_mb = true;
-			i++;
-		} else if ((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xfc)) {
-			if (i + 1 >= raw.size())
-				return false;
-			const u8 c2 = u8(raw[i + 1]);
-			if (!((c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xfc)))
-				return false;
-			has_mb = true;
-			i += 2;
-		} else {
-			return false;
-		}
+	std::string out;
+	out.reserve(raw.size() * 2);
+	for (unsigned char ch : raw) {
+		if (ch < 0x80)
+			out.push_back(char(ch));
+		else
+			append_utf8(out, u32(ch));
 	}
-	return has_mb;
-}
-
-bool looks_like_cp1251(const std::string &raw)
-{
-	int cyr = 0, bad = 0;
-	for (unsigned char c : raw) {
-		if (c >= 0xc0 || c == 0xa8 || c == 0xb8)
-			cyr++;
-		else if (c >= 0x80 && c < 0xc0)
-			bad++;
-	}
-	return cyr >= 2 && bad == 0;
-}
-
-// Конвертация Shift_JIS (CP932) в UTF-8 (для Windows)
-std::string shift_jis_to_utf8(const std::string &raw)
-{
-#ifdef _WIN32
-	const int wn = MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, raw.data(), int(raw.size()), nullptr, 0);
-	if (wn <= 0)
-		return std::string();
-	std::wstring w(size_t(wn), L'\0');
-	MultiByteToWideChar(932, 0, raw.data(), int(raw.size()), w.data(), wn);
-	const int un = WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, nullptr, 0, nullptr, nullptr);
-	if (un <= 0)
-		return std::string();
-	std::string out(size_t(un), '\0');
-	WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, out.data(), un, nullptr, nullptr);
 	return out;
-#else
-	(void)raw;
-	return std::string();
-#endif
 }
+
 #ifdef _WIN32
+// Конвертация произвольной кодовой страницы Windows (932 Shift-JIS, 936 GBK, 950 Big5) в UTF-8
 std::string codepage_to_utf8(const std::string &raw, UINT cp)
 {
+	if (raw.empty())
+		return std::string();
 	const int wn = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, raw.data(), int(raw.size()), nullptr, 0);
 	if (wn <= 0)
 		return std::string();
@@ -199,6 +167,7 @@ std::string codepage_to_utf8(const std::string &raw, UINT cp)
 }
 #endif
 
+// Проверяет, является ли байтовая последовательность строго корректным UTF-8
 bool is_valid_utf8_bytes(const std::string &raw)
 {
 	for (size_t i = 0; i < raw.size();) {
@@ -213,74 +182,202 @@ bool is_valid_utf8_bytes(const std::string &raw)
 	}
 	return true;
 }
-
-std::string decode_lyric_text(const std::string &raw, const std::string &lang_hint)
+// Оценивает вероятность того, что байтовый поток записан в японской кодировке Shift-JIS (CP932)
+int score_shift_jis(const std::string &raw)
 {
-	if (raw.empty() || is_valid_utf8_bytes(raw))
-		return raw;
+	int valid_pairs = 0;
+	int half_kana = 0;
+	for (size_t i = 0; i < raw.size();) {
+		const u8 c = u8(raw[i]);
+		if (c < 0x80) {
+			i++;
+		} else if (c >= 0xa1 && c <= 0xdf) {
+			half_kana++;
+			i++;
+		} else if ((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xef)) {
+			if (i + 1 >= raw.size())
+				return -100;
+			const u8 c2 = u8(raw[i + 1]);
+			if (!((c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xfc)))
+				return -100;
+			// В японском Shift-JIS вторые байты хираганы, катаканы и базовых кандзи лежат в 0x40..0x9E
+			if (c2 <= 0x9e)
+				valid_pairs += 3;
+			else
+				valid_pairs += 1;
+			i += 2;
+		} else {
+			return -100;
+		}
+	}
+	return valid_pairs * 2 + half_kana;
+}
+
+// Оценивает вероятность того, что байтовый поток записан в кириллице Windows-1251
+int score_cp1251(const std::string &raw)
+{
+	int cyr_letters = 0;
+	int rare_ctrl = 0;
+	for (size_t i = 0; i < raw.size(); i++) {
+		const u8 c = u8(raw[i]);
+		if (c >= 0xc0 || c == 0xa8 || c == 0xb8) {
+			cyr_letters++;
+		} else if (c >= 0x80 && c < 0xc0) {
+			// В русском тексте в диапазоне 0x80..0xBF обычно встречаются только тире, кавычки, многоточие и знак №
+			if (c == 0x96 || c == 0x97 || c == 0xab || c == 0xbb || c == 0xb9 || c == 0x85)
+				cyr_letters++;
+			else
+				rare_ctrl++;
+		}
+	}
+	return cyr_letters * 4 - rare_ctrl * 6;
+}
+
+// Определяет одну единую кодировку для всей композиции (по объединённому тексту заголовка и всех слогов)
+text_encoding detect_song_encoding(const std::string &combined_raw, const std::string &lang_hint)
+{
+	if (combined_raw.empty())
+		return text_encoding::utf8;
+
+	bool has_high = false;
+	for (unsigned char c : combined_raw) {
+		if (c >= 0x80) {
+			has_high = true;
+			break;
+		}
+	}
+	if (!has_high || is_valid_utf8_bytes(combined_raw))
+		return text_encoding::utf8;
+
+	// Явный мета-тег языка (@L) в KAR-файле имеет наивысший приоритет
+	if (lang_hint == "JAP") return text_encoding::shift_jis;
+	if (lang_hint == "RUS") return text_encoding::cp1251;
+	if (lang_hint == "CHI") return text_encoding::gbk;
+	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
+		return text_encoding::latin1;
+
+	const int s_1251 = score_cp1251(combined_raw);
+	const int s_sjis = score_shift_jis(combined_raw);
+
+	if (s_1251 > 0 && s_1251 >= s_sjis)
+		return text_encoding::cp1251;
+
+	if (s_sjis > 0) {
 #ifdef _WIN32
-	if (lang_hint == "JAP") {
-		std::string s = codepage_to_utf8(raw, 932);
-		if (!s.empty()) return s;
-	} else if (lang_hint == "CHI") {
-		std::string s = codepage_to_utf8(raw, 936);
-		if (!s.empty()) return s;
-		s = codepage_to_utf8(raw, 950);
-		if (!s.empty()) return s;
-	} else if (lang_hint == "RUS") {
-		return cp1251_to_utf8(raw);
-	}
-	if (looks_like_cp1251(raw))
-		return cp1251_to_utf8(raw);
-	if (is_valid_shift_jis(raw)) {
-		std::string s = codepage_to_utf8(raw, 932);
-		if (!s.empty()) return s;
-	}
-	{
-		std::string s = codepage_to_utf8(raw, 936);
-		if (!s.empty()) return s;
-		s = codepage_to_utf8(raw, 950);
-		if (!s.empty()) return s;
-	}
+		if (!codepage_to_utf8(combined_raw, 932).empty())
+			return text_encoding::shift_jis;
 #else
-	(void)lang_hint;
+		return text_encoding::shift_jis;
 #endif
+	}
+
+#ifdef _WIN32
+	if (!codepage_to_utf8(combined_raw, 936).empty())
+		return text_encoding::gbk;
+	if (!codepage_to_utf8(combined_raw, 950).empty())
+		return text_encoding::big5;
+#endif
+
+	return text_encoding::cp1251;
+}
+
+// Переводит строку в UTF-8 с использованием выбранной кодировки композиции
+std::string convert_with_encoding(const std::string &raw, text_encoding enc)
+{
+	if (raw.empty())
+		return std::string();
+	// Убираем маркер порядка байтов UTF-8 (BOM), если он присутствует в начале строки
+	if (raw.size() >= 3 && u8(raw[0]) == 0xef && u8(raw[1]) == 0xbb && u8(raw[2]) == 0xbf)
+		return raw.substr(3);
+
+	switch (enc) {
+	case text_encoding::utf8:
+		return is_valid_utf8_bytes(raw) ? raw : cp1251_to_utf8(raw);
+	case text_encoding::cp1251:
+		return cp1251_to_utf8(raw);
+	case text_encoding::shift_jis: {
+#ifdef _WIN32
+		std::string s = codepage_to_utf8(raw, 932);
+		if (!s.empty()) return s;
+#endif
+		return cp1251_to_utf8(raw);
+	}
+	case text_encoding::gbk: {
+#ifdef _WIN32
+		std::string s = codepage_to_utf8(raw, 936);
+		if (!s.empty()) return s;
+#endif
+		return cp1251_to_utf8(raw);
+	}
+	case text_encoding::big5: {
+#ifdef _WIN32
+		std::string s = codepage_to_utf8(raw, 950);
+		if (!s.empty()) return s;
+#endif
+		return cp1251_to_utf8(raw);
+	}
+	case text_encoding::latin1:
+		return latin1_to_utf8(raw);
+	}
 	return cp1251_to_utf8(raw);
 }
 
-
-// Приводит название трека к UTF-8. Если строка уже в UTF-8 — оставляет как есть.
-// Иначе пробует Shift_JIS (японский) и Windows-1251 (кириллица); если не вышло — возвращает пустую строку (отобразится имя файла).
-std::string title_text(const std::string &raw)
+// Проверяет, является ли строка служебным разделителем вступления (например, «%-%-%-%-», «---», «***»)
+bool is_garbage_divider(const std::string &s)
 {
-	bool utf8 = true;
-	for (size_t i = 0; i < raw.size() && utf8;) {
-		const u8 c = u8(raw[i]);
-		const int more = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
-		if (more < 0 || (more == 0 && c < 0x20) || i + size_t(more) + 1 > raw.size()) {
-			utf8 = false;
-			break;
+	bool has_meaningful = false;
+	int sym_count = 0;
+	for (size_t i = 0; i < s.size();) {
+		const u8 c = u8(s[i]);
+		if (c < 0x80) {
+			if (std::isalnum(c))
+				has_meaningful = true;
+			else if (c != ' ' && c != '\t')
+				sym_count++;
+			i++;
+		} else {
+			// Символ «٪» (U+066A), возникающий в разделителях вида «%-%-%» при перекодировке
+			if (i + 1 < s.size() && c == 0xd9 && u8(s[i + 1]) == 0xaa) {
+				sym_count++;
+				i += 2;
+				continue;
+			}
+			has_meaningful = true;
+			const int more = (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : 3;
+			i += size_t(more) + 1;
 		}
-		for (int k = 1; k <= more; k++)
-			if ((u8(raw[i + size_t(k)]) & 0xc0) != 0x80)
-				utf8 = false;
-		i += size_t(more) + 1;
 	}
-	// Если строка уже в валидном UTF-8 (включая японские иероглифы), возвращаем как есть
-	if (utf8)
-		return raw;
-	// Если строка в Shift_JIS (японский), конвертируем в UTF-8
-	if (is_valid_shift_jis(raw)) {
-		std::string sjis = shift_jis_to_utf8(raw);
-		if (!sjis.empty())
-			return sjis;
-	}
-	// Если строка в Windows-1251 (кириллица), конвертируем в UTF-8
-	if (looks_like_cp1251(raw))
-		return cp1251_to_utf8(raw);
-	return std::string();
+	return !has_meaningful && sym_count > 0;
 }
 
+// Подсчитывает количество видимых символов (кодовых точек UTF-8) в строке
+size_t utf8_char_count(const std::string &s)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < s.size();) {
+		const u8 c = u8(s[i]);
+		if (c < 0x80) i += 1;
+		else if ((c & 0xe0) == 0xc0) i += 2;
+		else if ((c & 0xf0) == 0xe0) i += 3;
+		else i += 4;
+		n++;
+	}
+	return n;
+}
+
+// Проверяет, заканчивается ли строка знаком завершения фразы (. ! ? : ;)
+bool ends_with_sentence_punct(const std::string &s)
+{
+	size_t end = s.size();
+	while (end > 0 && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '"' || s[end - 1] == '\''))
+		end--;
+	if (end == 0)
+		return false;
+	const char last = s[end - 1];
+	return last == '.' || last == '!' || last == '?' || last == ':' || last == ';';
+}
+
+// Определяет стандарт MIDI-файла (XG, GS, GM2 или GM) по SysEx и сообщениям выбора банка
 std::string detect_format(const std::vector<event> &events)
 {
 	bool has_xg = false;
@@ -324,10 +421,9 @@ std::string detect_format(const std::vector<event> &events)
 	return "GM";
 }
 
-// Если в файле отсутствует GS Reset: удерживает 10-й канал (индекс 9) на стандартных ударных XG (MSB 127, LSB 0),
-// если файл отправляет не-ударный Bank Select или Part Mode = Normal без явного запроса мелодического тембра XG,
-// а также нормализует неподдерживаемые банки GS MSB (1..63) на мелодических каналах в банк 0,
-// чтобы инструменты не пропадали в тихие банки XG посреди композиции
+// Нормализует банки GS/XG при отсутствии GS Reset: удерживает 10-й канал (индекс 9)
+// на стандартных ударных XG (MSB 127, LSB 0), а вариационные банки GS MSB (1..63) на
+// мелодических каналах приводит к банку 0, чтобы инструменты не пропадали в тихих банках.
 void normalize_xg_gs_banks(std::vector<event> &events)
 {
 	bool explicit_normal_ch10[256] = {};
@@ -353,7 +449,6 @@ void normalize_xg_gs_banks(std::vector<event> &events)
 		}
 	}
 	for (event &e : events) {
-		// Если в файле есть GS Reset, оставляем банки GS без изменений
 		if (has_gs_reset[e.port])
 			continue;
 		auto &b = e.bytes;
@@ -363,7 +458,7 @@ void normalize_xg_gs_banks(std::vector<event> &events)
 		if (!explicit_normal_ch10[e.port] && b.size() >= 8 &&
 		    b[0] == 0xf0 && b[1] == 0x43 && (b[2] & 0xf0) == 0x10 &&
 		    b[3] == 0x4c && b[4] == 0x08 && b[5] == 0x09 && b[6] == 0x07 && b[7] == 0x00) {
-			b[7] = 0x01; // Drum1
+			b[7] = 0x01;
 			continue;
 		}
 		if ((b[0] & 0xf0) == 0xb0 && b.size() >= 3) {
@@ -386,6 +481,7 @@ void normalize_xg_gs_banks(std::vector<event> &events)
 }
 } // namespace
 
+// Вычисляет номер такта (bar), долю (beat) и текущий темп (BPM) в заданный момент времени (sec)
 void song_meta::bar_beat(double sec, int &bar, int &beat, double &bpm) const
 {
 	bar = beat = 1;
@@ -397,7 +493,6 @@ void song_meta::bar_beat(double sec, int &bar, int &beat, double &bpm) const
 		k++;
 	bpm = tempo[k].bpm;
 	const double tick = double(tempo[k].tick) + std::max(0.0, sec - tempo[k].time) * bpm / 60.0 * ppq;
-	// Подсчитываем такты для каждого участка музыкального размера
 	double at = 0;
 	int num = 4, den = 4, bars = 0;
 	for (size_t i = 0; i <= sig.size(); i++) {
@@ -425,10 +520,10 @@ void song_meta::bar_beat(double sec, int &bar, int &beat, double &bpm) const
 	bar = bars + 1;
 }
 
+// Собирает состояние всех контроллеров, тембров и SysEx на момент перемотки (at)
 std::vector<event> chase(const std::vector<event> &events, double at)
 {
 	std::vector<event> out;
-	// Параметры, для которых отправляется только последнее значение: порт × канал × (CC 0–127, 128 = канальный афтертач, 129 = питч-бенд)
 	struct last { bool set = false; u8 a = 0, b = 0; };
 	std::vector<last> state(size_t(256) * 16 * 130);
 	auto slot = [&](u8 port, int ch, int what) -> last & { return state[(size_t(port) * 16 + size_t(ch)) * 130 + size_t(what)]; };
@@ -442,14 +537,13 @@ std::vector<event> chase(const std::vector<event> &events, double at)
 		const int kind = st & 0xf0, ch = st & 0x0f;
 		if (std::find(ports.begin(), ports.end(), e.port) == ports.end())
 			ports.push_back(e.port);
-		if (st >= 0xf0 || kind == 0xc0) {                 // SysEx и Program Change: отправляются строго по порядку
+		if (st >= 0xf0 || kind == 0xc0) {
 			out.push_back({ 0.0, e.bytes, e.port });
 		} else if (kind == 0xb0 && e.bytes.size() >= 3) {
 			const u8 cc = e.bytes[1];
-			// Bank Select, Data Entry и RPN/NRPN: важен порядок следования
 			if (cc == 0 || cc == 32 || cc == 6 || cc == 38 || (cc >= 96 && cc <= 101))
 				out.push_back({ 0.0, e.bytes, e.port });
-			else if (cc < 120)                               // Сообщения Channel Mode (120–127) не отправляем
+			else if (cc < 120)
 				slot(e.port, ch, cc) = { true, e.bytes[2], 0 };
 		} else if (kind == 0xd0 && e.bytes.size() >= 2) {
 			slot(e.port, ch, 128) = { true, e.bytes[1], 0 };
@@ -473,7 +567,8 @@ std::vector<event> chase(const std::vector<event> &events, double at)
 	return out;
 }
 
-// Открывает SMF как последовательность пар (время в секундах, массив байтов). Поддерживает форматы 0 и 1
+
+// Разбирает Standard MIDI File (форматы 0 и 1) из памяти в отсортированный список событий
 bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std::string &err, song_meta *meta)
 {
 	const u8 *d = data;
@@ -490,7 +585,6 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 		*meta = song_meta{};
 		meta->ppq = div ? div : 480;
 	}
-	// Сначала собираем все треки в виде пар (tick, массив байтов)
 	struct raw {
 		u64 tick;
 		std::vector<u8> bytes;
@@ -502,6 +596,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 	};
 
 	std::vector<raw> all;
+	std::string raw_track_title;
 
 	size_t pos = 8 + be32(&d[4]);
 	for (u16 t = 0; t < ntrk && pos + 8 <= n; t++) {
@@ -513,13 +608,10 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 
 		u64 tick = 0;
 		u8  running = 0;
-		// Порт назначения для каждого трека. Определяется по `FF 21 01 pp`, если нет — используется 0.
-		// В старых файлах порт иногда задавался через `FF 04` (название инструмента), но этот вариант не используется.
-		// Если явного указания порта и имени устройства нет, порт определяется по названию трека (`FF 03`) (issue #63)
 		u8  port = 0;
 		bool explicit_port = false;
 		while (p < end) {
-			u64 delta = 0;                       // Переменная длина (VLQ)
+			u64 delta = 0; // Чтение дельты времени в формате переменной длины (VLQ)
 			while (p < end) {
 				delta = (delta << 7) | (d[p] & 0x7f);
 				if (!(d[p++] & 0x80)) break;
@@ -528,43 +620,46 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 			if (p >= end) break;
 
 			u8 status = d[p];
-			if (status < 0x80) status = running;  // Running Status (текущий статус)
+			if (status < 0x80) status = running; // Running Status (повторяющийся статус)
 			else p++;
 
-			if (status == 0xff) {                 // Мета-событие
+			if (status == 0xff) { // Мета-событие SMF
 				const u8 type = d[p++];
 				u64 l = 0;
 				while (p < end) { l = (l << 7) | (d[p] & 0x7f); if (!(d[p++] & 0x80)) break; }
+				// Событие смены темпа (FF 51 03 tt tt tt — микросекунд на четверть)
 				if (type == 0x51 && l == 3)
 					all.push_back({ tick, {}, true,
 					                (u32(d[p]) << 16) | (d[p+1] << 8) | d[p+2], 0 });
-				// Музыкальный размер (`FF 58 04 nn dd ..`, где dd — степень двойки) и название трека (первое имя первого трека)
+				// Музыкальный размер (FF 58 04 nn dd ..)
 				if (meta && type == 0x58 && l >= 2 && p + 2 <= end && d[p] && d[p + 1] < 8)
 					meta->sig.push_back({ tick, int(d[p]), 1 << d[p + 1] });
-				if (meta && type == 0x03 && t == 0 && meta->title.empty() && l >= 1 && l <= 128) {
+				// Название композиции из первого имени первого трека (FF 03)
+				if (meta && type == 0x03 && t == 0 && raw_track_title.empty() && l >= 1 && l <= 128) {
 					std::string name(d + p, d + std::min(p + size_t(l), end));
 					while (!name.empty() && (name.back() == ' ' || name.back() == 0))
 						name.pop_back();
 					if (!name.empty() && port_from_track_name(name) < 0)
-						meta->title = title_text(name);
+						raw_track_title = std::move(name);
 				}
+				// Явный номер порта MIDI (FF 21 01 pp)
 				if (type == 0x21 && l == 1) {
 					port = d[p];
 					explicit_port = true;
 				}
-				// Фирменное указание порта для секвенсоров Yamaha (`FF 7F 04 43 00 01 pp`, где pp начинается с 0).
-				// Композиции на 3–4 порта для Yamaha MU128 и подобных модулей задают порт таким способом (05FINALE из issue #63)
+				// Фирменное указание порта для секвенсоров Yamaha (FF 7F 04 43 00 01 pp)
 				if (type == 0x7f && l == 4 && p + 4 <= end && d[p] == 0x43 && d[p + 1] == 0x00 && d[p + 2] == 0x01) {
 					port = d[p + 3];
 					explicit_port = true;
 				}
+				// Определение порта по названию трека, если порт не задан явно
 				if (type == 0x03 && !explicit_port && l >= 1 && l <= 64) {
 					const int tp = port_from_track_name(std::string(d + p, d + std::min(p + size_t(l), end)));
 					if (tp >= 0)
 						port = u8(tp);
 				}
+				// Указание порта через имя устройства (FF 09: «A»–«D» или «Port 1»–«Port 4»)
 				if (type == 0x09 && l >= 1 && l <= 32) {
-					// Вариант задания порта через имя устройства: проверяем только «A»–«D» или «Port 1»–«Port 4» (без учёта регистра)
 					std::string name(d + p, d + std::min(p + size_t(l), end));
 					while (!name.empty() && (name.back() == ' ' || name.back() == 0)) name.pop_back();
 					for (char &c : name) c = char(std::tolower(u8(c)));
@@ -576,15 +671,16 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 						explicit_port = true;
 					}
 				}
+				// Текстовые мета-события для караоке (FF 01 Text и FF 05 Lyric)
 				if (meta && (type == 0x01 || type == 0x05) && l >= 1 && p + size_t(l) <= end) {
 					std::string txt(reinterpret_cast<const char *>(d + p), size_t(l));
 					all.push_back({ tick, {}, false, 0, port, type, std::move(txt) });
 				}
-				
+
 				p += size_t(l);
 				continue;
 			}
-			if (status == 0xf0 || status == 0xf7) {   // Системное эксклюзивное сообщение (SysEx)
+			if (status == 0xf0 || status == 0xf7) { // Системное эксклюзивное сообщение (SysEx)
 				u64 l = 0;
 				while (p < end) { l = (l << 7) | (d[p] & 0x7f); if (!(d[p++] & 0x80)) break; }
 				std::vector<u8> b;
@@ -606,8 +702,8 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 	std::stable_sort(all.begin(), all.end(),
 	                 [](const raw &a, const raw &b) { return a.tick < b.tick; });
 
-	// Пересчитываем тики в секунды с учётом изменений темпа
-	double sec = 0.0, us_per_beat = 500000.0;   // По умолчанию 120 BPM
+	// Пересчитываем тики в реальное время (в секундах) с учётом всех смен темпа
+	double sec = 0.0, us_per_beat = 500000.0; // По умолчанию 120 BPM
 	u64 last = 0;
 	if (meta)
 		meta->tempo.push_back({ 0.0, 0, 120.0 });
@@ -634,12 +730,17 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 			}
 			continue;
 		}
-		
+
 		out.push_back({ sec, e.bytes, e.port });
 	}
-	if (meta && !meta->lyrics.empty()) {
+	if (meta) {
+		// 1. Собираем весь сырой текст песни и заголовок для единого определения кодировки файла
 		std::string lang_hint;
 		bool has_05 = false;
+		std::string combined_raw = raw_track_title;
+		if (!combined_raw.empty())
+			combined_raw.push_back('\n');
+
 		for (const auto &item : meta->lyrics) {
 			if (item.new_line)
 				has_05 = true;
@@ -652,64 +753,161 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				else if (code.rfind("RUS", 0) == 0 || code == "RU") lang_hint = "RUS";
 				else if (code.rfind("ENG", 0) == 0 || code == "EN") lang_hint = "ENG";
 			}
+			if (!item.text.empty() && item.text[0] != '@')
+				combined_raw += item.text;
+			else if (item.text.size() > 2 && (item.text[1] == 'T' || item.text[1] == 't'))
+				combined_raw += item.text.substr(2);
 		}
 
-		std::vector<lyric_syllable> raw_items = std::move(meta->lyrics);
-		meta->lyrics.clear();
-		bool pending_new_line = false;
-		bool pending_clear = false;
+		const text_encoding song_enc = detect_song_encoding(combined_raw, lang_hint);
 
-		for (const auto &item : raw_items) {
-			const bool is_05 = item.new_line;
-			if (has_05 && !is_05 && item.text[0] != '@')
-				continue;
+		if (!raw_track_title.empty())
+			meta->title = convert_with_encoding(raw_track_title, song_enc);
 
-			if (!item.text.empty() && item.text[0] == '@') {
-				if (item.text.size() > 2 && (item.text[1] == 'T' || item.text[1] == 't')) {
-					std::string hdr = decode_lyric_text(item.text.substr(2), lang_hint);
-					while (!hdr.empty() && (hdr.back() == '\r' || hdr.back() == '\n' || hdr.back() == ' '))
-						hdr.pop_back();
-					if (!hdr.empty()) {
-						meta->kar_headers.push_back(hdr);
-						if (meta->title.empty())
-							meta->title = hdr;
+		// 2. Перекодируем слоги в единой кодировке композиции, выделяем заголовки @T и переносы строк
+		if (!meta->lyrics.empty()) {
+			std::vector<lyric_syllable> raw_items = std::move(meta->lyrics);
+			meta->lyrics.clear();
+			bool pending_new_line = false;
+			bool pending_clear = false;
+
+			for (size_t idx = 0; idx < raw_items.size(); idx++) {
+				const auto &item = raw_items[idx];
+				const bool is_05 = item.new_line;
+				if (has_05 && !is_05 && item.text[0] != '@')
+					continue;
+
+				if (!item.text.empty() && item.text[0] == '@') {
+					if (item.text.size() > 2 && (item.text[1] == 'T' || item.text[1] == 't')) {
+						std::string hdr = convert_with_encoding(item.text.substr(2), song_enc);
+						while (!hdr.empty() && (hdr.back() == '\r' || hdr.back() == '\n' || hdr.back() == ' '))
+							hdr.pop_back();
+						if (!hdr.empty()) {
+							meta->kar_headers.push_back(hdr);
+							if (meta->title.empty())
+								meta->title = hdr;
+						}
+					}
+					continue;
+				}
+
+				std::string decoded = convert_with_encoding(item.text, song_enc);
+				std::string clean;
+				clean.reserve(decoded.size());
+				for (size_t i = 0; i < decoded.size(); i++) {
+					const char c = decoded[i];
+					if (c == '\\') {
+						pending_clear = true;
+						pending_new_line = true;
+					} else if (c == '/' || c == '\n') {
+						pending_new_line = true;
+					} else if (c == '\r') {
+						if (i + 1 >= decoded.size() || decoded[i + 1] != '\n')
+							pending_new_line = true;
+					} else {
+						clean.push_back(c);
 					}
 				}
-				continue;
-			}
-
-			std::string decoded = decode_lyric_text(item.text, lang_hint);
-			std::string clean;
-			clean.reserve(decoded.size());
-			for (size_t i = 0; i < decoded.size(); i++) {
-				const char c = decoded[i];
-				if (c == '\\') {
-					pending_clear = true;
-					pending_new_line = true;
-				} else if (c == '/' || c == '\n') {
-					pending_new_line = true;
-				} else if (c == '\r') {
-					if (i + 1 >= decoded.size() || decoded[i + 1] != '\n')
+				if (!clean.empty()) {
+					// Отделяем стартовый заголовок на нулевом тике перед паузой до начала пения
+					if (meta->lyrics.empty() && item.tick == 0 && idx + 1 < raw_items.size() &&
+					    raw_items[idx + 1].tick > item.tick + u64(meta->ppq)) {
+						meta->lyrics.push_back({ item.time, item.tick, std::move(clean), true, true });
 						pending_new_line = true;
-				} else {
-					clean.push_back(c);
+						pending_clear = false;
+					} else {
+						meta->lyrics.push_back({ item.time, item.tick, std::move(clean), pending_new_line, pending_clear });
+						pending_new_line = false;
+						pending_clear = false;
+					}
 				}
 			}
-			if (!clean.empty()) {
-				meta->lyrics.push_back({ item.time, item.tick, std::move(clean), pending_new_line, pending_clear });
-				pending_new_line = false;
-				pending_clear = false;
+
+			// 3. Группируем слоги в строки, отфильтровываем мусорные разделители и склеиваем короткие обрывки
+			if (!meta->lyrics.empty()) {
+				struct raw_line {
+					std::vector<lyric_syllable> syls;
+					std::string full_text;
+					bool clear_before = false;
+				};
+				std::vector<raw_line> lines;
+				for (size_t i = 0; i < meta->lyrics.size(); i++) {
+					auto &s = meta->lyrics[i];
+					if (i == 0 || s.new_line || s.clear_page) {
+						lines.push_back(raw_line{});
+						lines.back().clear_before = s.clear_page;
+					}
+					lines.back().full_text += s.text;
+					lines.back().syls.push_back(std::move(s));
+				}
+
+				std::vector<raw_line> filtered;
+				filtered.reserve(lines.size());
+				for (auto &ln : lines) {
+					if (is_garbage_divider(ln.full_text))
+						continue;
+					filtered.push_back(std::move(ln));
+				}
+
+				// Склеиваем соседние короткие строки без знаков конца предложения в цельные фразы
+				std::vector<raw_line> merged;
+				merged.reserve(filtered.size());
+				for (size_t i = 0; i < filtered.size(); i++) {
+					if (merged.empty()) {
+						merged.push_back(std::move(filtered[i]));
+						continue;
+					}
+					raw_line &prev = merged.back();
+					raw_line &cur = filtered[i];
+					const size_t prev_len = utf8_char_count(prev.full_text);
+					const size_t cur_len = utf8_char_count(cur.full_text);
+					const double gap_sec = cur.syls.front().time - prev.syls.back().time;
+
+					const bool can_merge =
+						!cur.clear_before &&
+						prev_len > 0 && prev_len <= 24 &&
+						cur_len > 0 && (prev_len + 1 + cur_len) <= 44 &&
+						!ends_with_sentence_punct(prev.full_text) &&
+						gap_sec < 2.2;
+
+					if (can_merge) {
+						if (!prev.full_text.empty() && prev.full_text.back() != ' ' &&
+						    !cur.full_text.empty() && cur.full_text.front() != ' ') {
+							cur.syls.front().text.insert(0, " ");
+							prev.full_text.push_back(' ');
+						}
+						prev.full_text += cur.full_text;
+						for (auto &syl : cur.syls) {
+							syl.new_line = false;
+							syl.clear_page = false;
+							prev.syls.push_back(std::move(syl));
+						}
+					} else {
+						merged.push_back(std::move(cur));
+					}
+				}
+
+				// Восстанавливаем плоский массив слогов с обновлёнными флагами переносов строк
+				meta->lyrics.clear();
+				for (size_t i = 0; i < merged.size(); i++) {
+					for (size_t j = 0; j < merged[i].syls.size(); j++) {
+						lyric_syllable syl = std::move(merged[i].syls[j]);
+						syl.new_line = (j == 0);
+						syl.clear_page = (j == 0 && merged[i].clear_before);
+						meta->lyrics.push_back(std::move(syl));
+					}
+				}
 			}
 		}
 	}
-	
+
 	if (meta)
 		meta->format = detect_format(out);
 	normalize_xg_gs_banks(out);
 	return true;
 }
 
-// Читает данные из файла и передаёт их в load_from_memory (для совместимости с существующим кодом)
+// Считывает SMF-файл с диска в память (с поддержкой путей в UTF-8 на Windows) и вызывает load_from_memory
 bool load(const std::string &path, std::vector<event> &out, std::string &err, song_meta *meta)
 {
 #ifdef _WIN32
@@ -738,6 +936,5 @@ bool load(const std::string &path, std::vector<event> &out, std::string &err, so
 	std::fclose(f);
 	return load_from_memory(d.data(), d.size(), out, err, meta);
 }
-
 
 } // namespace smf
