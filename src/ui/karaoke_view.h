@@ -129,7 +129,7 @@ public:
 		// Вторая строка настроек: режим отображения и цветовая схема
 		ImGui::SetNextItemWidth(base_fs * 11.0f);
 		const std::string mode_items =
-			std::string(UI_TEXT(kar_mode_page, "Page")) + '\0' +
+			std::string(UI_TEXT(kar_mode_page, "Pages")) + '\0' +
 			UI_TEXT(kar_mode_scroll, "Scroll") + '\0';
 		ImGui::Combo("##kar_mode", &m_display_mode, mode_items.c_str());
 
