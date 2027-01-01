@@ -374,9 +374,22 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 	if (lang_hint == "CHI") return text_encoding::gbk;
 	if (lang_hint == "ARA") return text_encoding::arabic;
 
+	const int s_1251 = score_cp1251(raw);
+	const int s_866  = score_cp866(raw);
+	const int s_koi  = score_koi8r(raw);
+
+	// 1. Кириллица KOI8-R, DOS CP866 и Windows-1251 (проверяем раньше @LENG, т.к. в русских KAR часто стоит @LENG)
+	if (s_koi > s_1251 && s_koi > s_866 && s_koi >= 15)
+		return text_encoding::koi8r;
+
+	if (s_866 > s_1251 && s_866 >= 25)
+		return text_encoding::cp866;
+
+	if (s_1251 >= 12)
+		return text_encoding::cp1251;
+
 #ifdef _WIN32
-	// 1. Японский Shift-JIS (Touhou и японские MIDI): характерные ведущие байты 0x81..0x84 (знаки 【】, хирагана, катакана)
-	// или 0x88..0x9F со вторым байтом 0x40..0x7E / 0x9F..0xFC (не пересекается с русским DOS CP866)
+	// 2. Японский Shift-JIS (Touhou и японские MIDI)
 	{
 		int jp_markers = 0;
 		bool valid_sjis = true;
@@ -410,17 +423,6 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 		}
 	}
 #endif
-
-	const int s_1251 = score_cp1251(raw);
-	const int s_866  = score_cp866(raw);
-	const int s_koi  = score_koi8r(raw);
-
-	// 2. Кириллица KOI8-R и DOS CP866 (KarMaker и старые русские KAR)
-	if (s_koi > s_1251 && s_koi > s_866 && s_koi > 0)
-		return text_encoding::koi8r;
-
-	if (s_866 > s_1251 && s_866 > 0)
-		return text_encoding::cp866;
 
 	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
 		return text_encoding::latin1;
