@@ -290,7 +290,6 @@ int score_cp866(const std::string &raw)
 {
 	int letters = 0;
 	int lower_a0_af = 0;
-	int lower_e0_ef = 0;
 	int upper_80_9f = 0;
 	int vowels = 0;
 	int bad = 0;
@@ -300,7 +299,6 @@ int score_cp866(const std::string &raw)
 			letters++;
 			if (c >= 0x80 && c <= 0x9f) upper_80_9f++;
 			if (c >= 0xa0 && c <= 0xaf) lower_a0_af++;
-			if (c >= 0xe0 && c <= 0xef) lower_e0_ef++;
 			// Гласные CP866: А(80) Е(85) И(88) О(8E) У(93) Ы(9B) Э(9D) Ю(9E) Я(9F) а(A0) е(A5) и(A8) о(AE) у(E3) ы(EB) э(ED) ю(EE) я(EF) Ё(F0) ё(F1)
 			if (c == 0x80 || c == 0x85 || c == 0x88 || c == 0x8e || c == 0x93 || c == 0x9b || c == 0x9d || c == 0x9e || c == 0x9f ||
 			    c == 0xa0 || c == 0xa5 || c == 0xa8 || c == 0xae || c == 0xe3 || c == 0xeb || c == 0xed || c == 0xee || c == 0xef || c == 0xf0 || c == 0xf1)
@@ -311,12 +309,11 @@ int score_cp866(const std::string &raw)
 			bad++;
 		}
 	}
-	if (letters == 0 || bad > 0) return -100;
-	// В Windows-1251 диапазон 0xA0..0xAF — это небуквенные знаки (©, ®, «, ¬), а в DOS CP866 — самые частые строчные буквы (а..п)
+	if (letters == 0 || bad * 3 > letters) return -100;
 	int bonus = 0;
 	if (vowels > 0 && (lower_a0_af > 0 || upper_80_9f > 0))
-		bonus += 20 + lower_a0_af * 4;
-	return letters * 5 + bonus;
+		bonus += 25 + lower_a0_af * 5;
+	return letters * 5 + bonus - bad * 10;
 }
 
 // Оценивает вероятность KOI8-R (в KOI8-R строчные буквы в 0xC0..0xDF, заглавные в 0xE0..0xFF)
@@ -377,48 +374,53 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 	if (lang_hint == "CHI") return text_encoding::gbk;
 	if (lang_hint == "ARA") return text_encoding::arabic;
 
+#ifdef _WIN32
+	// 1. Японский Shift-JIS (Touhou и японские MIDI): характерные ведущие байты 0x81..0x84 (знаки 【】, хирагана, катакана)
+	// или 0x88..0x9F со вторым байтом 0x40..0x7E / 0x9F..0xFC (не пересекается с русским DOS CP866)
+	{
+		int jp_markers = 0;
+		bool valid_sjis = true;
+		for (size_t i = 0; i < raw.size();) {
+			const u8 c = u8(raw[i]);
+			if (c < 0x80) {
+				i++;
+			} else if (c >= 0xa1 && c <= 0xdf) {
+				jp_markers++;
+				i++;
+			} else if (((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xef)) && i + 1 < raw.size()) {
+				const u8 c2 = u8(raw[i + 1]);
+				if (!((c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xfc))) {
+					valid_sjis = false;
+					break;
+				}
+				if (c >= 0x81 && c <= 0x84)
+					jp_markers += 2;
+				else if ((c2 >= 0x40 && c2 <= 0x7e) || c2 >= 0x9f)
+					jp_markers += 2;
+				i += 2;
+			} else {
+				valid_sjis = false;
+				break;
+			}
+		}
+		if (valid_sjis && jp_markers >= 2) {
+			const std::string u = codepage_to_utf8(raw, 932);
+			if (!u.empty() && u.find("\xef\xbf\xbd") == std::string::npos)
+				return text_encoding::shift_jis;
+		}
+	}
+#endif
+
 	const int s_1251 = score_cp1251(raw);
 	const int s_866  = score_cp866(raw);
 	const int s_koi  = score_koi8r(raw);
 
-	// 1. Сначала проверяем явную кириллицу DOS CP866 и KOI8-R (по характерным диапазонам 0x80..0xAF и 0xC0..0xDF)
+	// 2. Кириллица KOI8-R и DOS CP866 (KarMaker и старые русские KAR)
 	if (s_koi > s_1251 && s_koi > s_866 && s_koi > 0)
 		return text_encoding::koi8r;
 
 	if (s_866 > s_1251 && s_866 > 0)
 		return text_encoding::cp866;
-
-#ifdef _WIN32
-	// 2. Азиатские кодировки (Big5, GBK, Shift-JIS, Korean): только если есть второй байт из 0x40..0x7E
-	// (ASCII-буква/знак внутри двухбайтового иероглифа — такого никогда не бывает в русском тексте)
-	auto is_strict_cjk = [&](UINT cp) -> bool {
-		bool has_ascii_trail = false;
-		int pairs = 0;
-		for (size_t i = 0; i < raw.size();) {
-			const u8 c = u8(raw[i]);
-			if (c < 0x80) {
-				i++;
-			} else if (c >= 0x81 && c <= 0xfe && i + 1 < raw.size()) {
-				const u8 c2 = u8(raw[i + 1]);
-				if (c2 >= 0x40 && c2 <= 0x7e)
-					has_ascii_trail = true;
-				pairs++;
-				i += 2;
-			} else {
-				return false;
-			}
-		}
-		if (pairs < 2 || (!has_ascii_trail && s_1251 > 0))
-			return false;
-		const std::string u = codepage_to_utf8(raw, cp);
-		return !u.empty() && u.find("\xef\xbf\xbd") == std::string::npos;
-	};
-
-	if (is_strict_cjk(950)) return text_encoding::big5;
-	if (is_strict_cjk(936)) return text_encoding::gbk;
-	if (is_strict_cjk(932)) return text_encoding::shift_jis;
-	if (is_strict_cjk(949)) return text_encoding::korean;
-#endif
 
 	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
 		return text_encoding::latin1;
@@ -1002,7 +1004,7 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 		const text_encoding song_enc = detect_text_encoding(combined_raw, lang_hint);
 
 		if (!raw_track_title.empty()) {
-			const text_encoding title_enc = detect_text_encoding(raw_track_title, std::string());
+			const text_encoding title_enc = !meta->lyrics.empty() ? song_enc : detect_text_encoding(raw_track_title, std::string());
 			meta->title = sanitize_title_utf8(convert_with_encoding(raw_track_title, title_enc));
 		}
 
