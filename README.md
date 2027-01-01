@@ -19,6 +19,12 @@
 * 📥 **[Скачать готовые сборки для Windows, macOS и Linux (Releases)](https://github.com/KobanOff/S-MU2000-RU/releases)**
 * 🌐 **[Попробовать прямо в браузере (WebAssembly)](https://kobanoff.github.io/S-MU2000-RU/)** *(требуются файлы ROM с вашего MU2000)*
 
+> [!NOTE]
+> **Нужна помощь с тестированием на Linux и macOS:** у меня нет возможности лично проверять сборки на этих системах, поэтому я буду очень рад, если пользователи Linux и macOS протестируют готовые релизы и сообщат о любых проблемах или ошибках через вкладку [Issues](https://github.com).
+
+---
+
+
 ![Скриншот S-MU2000](doc/mu_screenshot.png)
 
 ---
