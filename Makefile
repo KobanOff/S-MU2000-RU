@@ -826,7 +826,7 @@ $(BUILD)/vst3probe$(EXE): $(BUILD)/vst3obj/src/vst3/probe.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/coreiids.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/conststringtable.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/ustring.o \
-                          $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+                         $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -ldl
 
@@ -854,7 +854,7 @@ $(CLAP_BIN): $(OBJS) $(BUILD)/src/mu2000.o $(CLAP_OBJS) $(IMGUI_SDL_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -shared -o $@ $^ $(LDFLAGS) -lasound $(LINUX_GUI_LIBS) $(LINUX_SDL_LIBS)
 
-$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -ldl
 
@@ -1103,7 +1103,7 @@ install-clap: $(CLAP_BIN) $(CLAP_PANEL)
 # bundle). `make clap-probe` runs its automation and state checks without a
 # DAW; to hear it, give it a song:
 #   build/clapprobe build/S-MU2000.clap/Contents/MacOS/S-MU2000 song.mid out.wav
-$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
@@ -1121,7 +1121,7 @@ $(BUILD)/vst3probe$(EXE): $(BUILD)/vst3obj/src/vst3/probe.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/coreiids.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/conststringtable.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/ustring.o \
-                          $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+                          $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -framework CoreFoundation -framework Cocoa
 
