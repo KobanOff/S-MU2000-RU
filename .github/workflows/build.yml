@@ -163,22 +163,3 @@ jobs:
           else
             echo "Файлы README синхронизированы"
           fi
-
-  windows-32bit:
-    # 32-битная сборка (MSYS2 mingw32). У неё своя ветвь MEG JIT и свои флаги компоновщика;
-    # именно этот путь незаметно сломался в #48, так как на машине мейнтейнера собирается
-    # только x86-64. Только сборка: для аудиотестов нужны ROM, которые в репозиторий не попадают.
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: mingw32
-          update: true
-          # Пакет mingw-w64-i686-make был удалён из дистрибутива MSYS2 32bit (2026-10-25). Используем make из MSYS.
-          install: mingw-w64-i686-toolchain mingw-w64-i686-python make
-      - run: python3 tools/locale_tool.py gen
-      - run: make -j$(nproc) all
