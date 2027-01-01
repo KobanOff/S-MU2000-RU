@@ -357,15 +357,10 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 		return text_encoding::utf8;
 
 	bool has_high = false;
-	bool has_81_9f = false;
-	bool has_b0_df = false;
-	int cyr_c0_ff = 0;
 	for (unsigned char c : raw) {
 		if (c >= 0x80) {
 			has_high = true;
-			if (c >= 0x81 && c <= 0x9f) has_81_9f = true;
-			if (c >= 0xb0 && c <= 0xdf) has_b0_df = true;
-			if (c >= 0xc0) cyr_c0_ff++;
+			break;
 		}
 	}
 	if (!has_high || is_valid_utf8_bytes(raw))
@@ -376,66 +371,47 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 	if (lang_hint == "CHI") return text_encoding::gbk;
 	if (lang_hint == "ARA") return text_encoding::arabic;
 
+#ifdef _WIN32
+	// Азиатские кодировки проверяем строго: только если в строке есть реальные пары иероглифов
+	// со вторым байтом в диапазоне 0x40..0xA0 (где в Windows-1251 нет русских букв)
+	auto is_strict_cjk = [&](UINT cp) -> bool {
+		int cjk_markers = 0;
+		for (size_t i = 0; i < raw.size();) {
+			const u8 c = u8(raw[i]);
+			if (c < 0x80) {
+				i++;
+			} else if (c >= 0x81 && c <= 0xfe && i + 1 < raw.size()) {
+				const u8 c2 = u8(raw[i + 1]);
+				if ((c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xa0))
+					cjk_markers += 2;
+				else if (c <= 0x9f)
+					cjk_markers += 1;
+				i += 2;
+			} else {
+				return false;
+			}
+		}
+		if (cjk_markers < 3)
+			return false;
+		const std::string u = codepage_to_utf8(raw, cp);
+		return !u.empty() && u.find("\xef\xbf\xbd") == std::string::npos;
+	};
+
+	if (is_strict_cjk(950)) return text_encoding::big5;
+	if (is_strict_cjk(936)) return text_encoding::gbk;
+	if (is_strict_cjk(932)) return text_encoding::shift_jis;
+	if (is_strict_cjk(949)) return text_encoding::korean;
+#endif
+
 	const int s_1251 = score_cp1251(raw);
 	const int s_866  = score_cp866(raw);
 	const int s_koi  = score_koi8r(raw);
-	const int s_sjis = score_shift_jis(raw);
-	const int s_kor  = score_korean_uhc(raw);
 
-	// 1. KOI8-R: строчные буквы в 0xC0..0xDF явно преобладают над заглавными 0xE0..0xFF
-	if (s_koi > s_1251 && s_koi > 0)
+	if (s_koi > s_1251 && s_koi > s_866 && s_koi > 0)
 		return text_encoding::koi8r;
 
-	// 2. Японский Shift-JIS: если есть характерные ведущие байты 0x81..0x9F (в CP1251 там нет букв)
-	if (has_81_9f && s_sjis > 0) {
-#ifdef _WIN32
-		const std::string sj = codepage_to_utf8(raw, 932);
-		if (!sj.empty() && sj.find("\xef\xbf\xbd") == std::string::npos)
-			return text_encoding::shift_jis;
-#else
-		return text_encoding::shift_jis;
-#endif
-	}
-
-	// 3. Старый DOS CP866: только если есть заглавные DOS-буквы в 0x80..0x9F и нет табличной псевдографики 0xB0..0xDF
-	if (has_81_9f && !has_b0_df && s_866 > s_1251 && s_866 > 0)
+	if (s_866 > s_1251 && s_866 > 0)
 		return text_encoding::cp866;
-
-	// 4. Кириллица Windows-1251: основной стандарт для русских MIDI и KAR файлов
-	if (cyr_c0_ff > 0 && s_1251 > 0)
-		return text_encoding::cp1251;
-
-	// 5. Азиатские кодировки (если текст не похож на кириллицу Windows-1251)
-	if (s_sjis > 0 && s_sjis >= s_kor) {
-#ifdef _WIN32
-		const std::string sj = codepage_to_utf8(raw, 932);
-		if (!sj.empty() && sj.find("\xef\xbf\xbd") == std::string::npos)
-			return text_encoding::shift_jis;
-#else
-		return text_encoding::shift_jis;
-#endif
-	}
-
-	if (s_kor > 0) {
-#ifdef _WIN32
-		const std::string kr = codepage_to_utf8(raw, 949);
-		if (!kr.empty() && kr.find("\xef\xbf\xbd") == std::string::npos)
-			return text_encoding::korean;
-#else
-		return text_encoding::korean;
-#endif
-	}
-
-#ifdef _WIN32
-	{
-		const std::string gb = codepage_to_utf8(raw, 936);
-		if (!gb.empty() && gb.find("\xef\xbf\xbd") == std::string::npos)
-			return text_encoding::gbk;
-		const std::string b5 = codepage_to_utf8(raw, 950);
-		if (!b5.empty() && b5.find("\xef\xbf\xbd") == std::string::npos)
-			return text_encoding::big5;
-	}
-#endif
 
 	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
 		return text_encoding::latin1;
@@ -446,6 +422,9 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 // Очищает строку заголовка от управляющих символов и проверяет читаемость
 std::string sanitize_title_utf8(const std::string &s)
 {
+	if (s.find("\xef\xbf\xbd") != std::string::npos)
+		return std::string();
+
 	std::string out;
 	out.reserve(s.size());
 	bool has_alnum = false;
