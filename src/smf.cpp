@@ -357,10 +357,15 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 		return text_encoding::utf8;
 
 	bool has_high = false;
+	bool has_81_9f = false;
+	bool has_b0_df = false;
+	int cyr_c0_ff = 0;
 	for (unsigned char c : raw) {
 		if (c >= 0x80) {
 			has_high = true;
-			break;
+			if (c >= 0x81 && c <= 0x9f) has_81_9f = true;
+			if (c >= 0xb0 && c <= 0xdf) has_b0_df = true;
+			if (c >= 0xc0) cyr_c0_ff++;
 		}
 	}
 	if (!has_high || is_valid_utf8_bytes(raw))
@@ -377,18 +382,34 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 	const int s_sjis = score_shift_jis(raw);
 	const int s_kor  = score_korean_uhc(raw);
 
-	if (s_koi > s_1251 && s_koi > s_866 && s_koi > 0)
+	// 1. KOI8-R: строчные буквы в 0xC0..0xDF явно преобладают над заглавными 0xE0..0xFF
+	if (s_koi > s_1251 && s_koi > 0)
 		return text_encoding::koi8r;
 
-	if (s_866 > s_1251 && s_866 >= s_sjis && s_866 > 0)
+	// 2. Японский Shift-JIS: если есть характерные ведущие байты 0x81..0x9F (в CP1251 там нет букв)
+	if (has_81_9f && s_sjis > 0) {
+#ifdef _WIN32
+		const std::string sj = codepage_to_utf8(raw, 932);
+		if (!sj.empty() && sj.find("\xef\xbf\xbd") == std::string::npos)
+			return text_encoding::shift_jis;
+#else
+		return text_encoding::shift_jis;
+#endif
+	}
+
+	// 3. Старый DOS CP866: только если есть заглавные DOS-буквы в 0x80..0x9F и нет табличной псевдографики 0xB0..0xDF
+	if (has_81_9f && !has_b0_df && s_866 > s_1251 && s_866 > 0)
 		return text_encoding::cp866;
 
-	if (s_1251 > 0 && s_1251 >= s_sjis && s_1251 >= s_kor)
+	// 4. Кириллица Windows-1251: основной стандарт для русских MIDI и KAR файлов
+	if (cyr_c0_ff > 0 && s_1251 > 0)
 		return text_encoding::cp1251;
 
+	// 5. Азиатские кодировки (если текст не похож на кириллицу Windows-1251)
 	if (s_sjis > 0 && s_sjis >= s_kor) {
 #ifdef _WIN32
-		if (!codepage_to_utf8(raw, 932).empty())
+		const std::string sj = codepage_to_utf8(raw, 932);
+		if (!sj.empty() && sj.find("\xef\xbf\xbd") == std::string::npos)
 			return text_encoding::shift_jis;
 #else
 		return text_encoding::shift_jis;
@@ -397,7 +418,8 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 
 	if (s_kor > 0) {
 #ifdef _WIN32
-		if (!codepage_to_utf8(raw, 949).empty())
+		const std::string kr = codepage_to_utf8(raw, 949);
+		if (!kr.empty() && kr.find("\xef\xbf\xbd") == std::string::npos)
 			return text_encoding::korean;
 #else
 		return text_encoding::korean;
@@ -405,10 +427,14 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 	}
 
 #ifdef _WIN32
-	if (!codepage_to_utf8(raw, 936).empty())
-		return text_encoding::gbk;
-	if (!codepage_to_utf8(raw, 950).empty())
-		return text_encoding::big5;
+	{
+		const std::string gb = codepage_to_utf8(raw, 936);
+		if (!gb.empty() && gb.find("\xef\xbf\xbd") == std::string::npos)
+			return text_encoding::gbk;
+		const std::string b5 = codepage_to_utf8(raw, 950);
+		if (!b5.empty() && b5.find("\xef\xbf\xbd") == std::string::npos)
+			return text_encoding::big5;
+	}
 #endif
 
 	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
