@@ -5,6 +5,9 @@
 #include "compat/cli_text.h"
 #include "smf.h"
 
+// Библиотека uchardet для автоматического определения кодировок текста
+#include "uchardet.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -353,12 +356,13 @@ int score_korean_uhc(const std::string &raw)
 	return pairs * 2;
 }
 
-// Определяет кодировку для произвольного фрагмента текста или заголовка
+// Определяет кодировку для произвольного фрагмента текста или заголовка (с помощью uchardet и запасных правил)
 text_encoding detect_text_encoding(const std::string &raw, const std::string &lang_hint)
 {
 	if (raw.empty())
 		return text_encoding::utf8;
 
+	// 1. Проверяем чистый ASCII и корректный UTF-8
 	bool has_high = false;
 	for (unsigned char c : raw) {
 		if (c >= 0x80) {
@@ -369,60 +373,62 @@ text_encoding detect_text_encoding(const std::string &raw, const std::string &la
 	if (!has_high || is_valid_utf8_bytes(raw))
 		return text_encoding::utf8;
 
+	// 2. Явные теги языка внутри KAR (кроме @LENG, т.к. его часто ставят по ошибке в русских файлах)
 	if (lang_hint == "JAP") return text_encoding::shift_jis;
 	if (lang_hint == "KOR") return text_encoding::korean;
 	if (lang_hint == "CHI") return text_encoding::gbk;
 	if (lang_hint == "ARA") return text_encoding::arabic;
+	if (lang_hint == "RUS") return text_encoding::cp1251;
 
+	// 3. Основное определение через библиотеку uchardet (как в Firefox и VLC)
+	{
+		uchardet_t ud = uchardet_new();
+		if (ud) {
+			uchardet_handle_data(ud, raw.data(), raw.size());
+			uchardet_data_end(ud);
+			const char *cs_raw = uchardet_get_charset(ud);
+			std::string cs = cs_raw ? cs_raw : "";
+			uchardet_delete(ud);
+
+			for (char &c : cs)
+				c = char(std::toupper(u8(c)));
+
+			if (!cs.empty()) {
+				if (cs == "UTF-8")
+					return text_encoding::utf8;
+				if (cs == "WINDOWS-1251" || cs == "X-MAC-CYRILLIC" || cs == "ISO-8859-5")
+					return text_encoding::cp1251;
+				if (cs == "KOI8-R" || cs == "KOI8-U")
+					return text_encoding::koi8r;
+				if (cs == "IBM866" || cs == "CP866")
+					return text_encoding::cp866;
+				if (cs == "SHIFT_JIS" || cs == "EUC-JP" || cs == "ISO-2022-JP")
+					return text_encoding::shift_jis;
+				if (cs == "EUC-KR" || cs == "CP949" || cs == "UHC")
+					return text_encoding::korean;
+				if (cs == "GB18030" || cs == "GBK" || cs == "GB2312" || cs == "HZ-GB-2312")
+					return text_encoding::gbk;
+				if (cs == "BIG5" || cs == "EUC-TW")
+					return text_encoding::big5;
+				if (cs == "WINDOWS-1256" || cs == "ISO-8859-6")
+					return text_encoding::arabic;
+				if (cs == "WINDOWS-1252" || cs == "ISO-8859-1" || cs == "ISO-8859-15" || cs == "ASCII")
+					return text_encoding::latin1;
+			}
+		}
+	}
+
+	// 4. Запасной вариант, если текст слишком короткий и uchardet не смог определить кодировку
 	const int s_1251 = score_cp1251(raw);
 	const int s_866  = score_cp866(raw);
 	const int s_koi  = score_koi8r(raw);
 
-	// 1. Кириллица KOI8-R, DOS CP866 и Windows-1251 (проверяем раньше @LENG, т.к. в русских KAR часто стоит @LENG)
 	if (s_koi > s_1251 && s_koi > s_866 && s_koi >= 15)
 		return text_encoding::koi8r;
-
 	if (s_866 > s_1251 && s_866 >= 25)
 		return text_encoding::cp866;
-
 	if (s_1251 >= 12)
 		return text_encoding::cp1251;
-
-#ifdef _WIN32
-	// 2. Японский Shift-JIS (Touhou и японские MIDI)
-	{
-		int jp_markers = 0;
-		bool valid_sjis = true;
-		for (size_t i = 0; i < raw.size();) {
-			const u8 c = u8(raw[i]);
-			if (c < 0x80) {
-				i++;
-			} else if (c >= 0xa1 && c <= 0xdf) {
-				jp_markers++;
-				i++;
-			} else if (((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xef)) && i + 1 < raw.size()) {
-				const u8 c2 = u8(raw[i + 1]);
-				if (!((c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xfc))) {
-					valid_sjis = false;
-					break;
-				}
-				if (c >= 0x81 && c <= 0x84)
-					jp_markers += 2;
-				else if ((c2 >= 0x40 && c2 <= 0x7e) || c2 >= 0x9f)
-					jp_markers += 2;
-				i += 2;
-			} else {
-				valid_sjis = false;
-				break;
-			}
-		}
-		if (valid_sjis && jp_markers >= 2) {
-			const std::string u = codepage_to_utf8(raw, 932);
-			if (!u.empty() && u.find("\xef\xbf\xbd") == std::string::npos)
-				return text_encoding::shift_jis;
-		}
-	}
-#endif
 
 	if (lang_hint == "ENG" || lang_hint == "FRE" || lang_hint == "GER" || lang_hint == "SPA" || lang_hint == "ITA")
 		return text_encoding::latin1;
