@@ -149,6 +149,10 @@ ifdef MARCH
 CXXFLAGS += -march=$(MARCH)
 endif
 CXXFLAGS += -I src -I src/compat
+
+# Подключаем заголовки uchardet и флаги статической сборки
+CXXFLAGS += -I third_party/uchardet/src -DUCHARDET_STATIC -DBUILDING_UCHARDET
+
 # ヘッダを直したときに .o を作り直させる
 CXXFLAGS += -MMD -MP
 
@@ -343,6 +347,12 @@ SRCS := \
 	src/mame/cpu/sh_port.cpp \
 	src/mame/cpu/sh_sci.cpp
 
+# Исходники и объектные файлы библиотеки uchardet (для утилит, использующих smf.o без полного OBJS)
+UCHARDET_SRCS := $(wildcard third_party/uchardet/src/*.cpp) $(wildcard third_party/uchardet/src/LangModels/*.cpp)
+UCHARDET_OBJS := $(UCHARDET_SRCS:%.cpp=$(BUILD)/%.o)
+
+SRCS += $(UCHARDET_SRCS)
+
 OBJS := $(SRCS:%.cpp=$(BUILD)/%.o)
 
 ifeq ($(PLATFORM),windows)
@@ -504,13 +514,13 @@ $(BUILD)/gui$(EXE): $(OBJS) $(BUILD)/src/mu2000.o $(BUILD)/src/smf.o $(UI_OBJS) 
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lwinmm -lole32 -lgdi32 -luser32 -lavrt -lcomdlg32 -lshell32 	       -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -limm32 $(PORTAUDIO_LIBS)
 
 # midisend は MIDI ファイルを実時間で MIDI 出力へ流す（live の試験用）
-$(BUILD)/midisend$(EXE): $(BUILD)/src/smf.o $(BUILD)/src/midisend.o $(BUILD)/src/compat/compat.o
+$(BUILD)/midisend$(EXE): $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/midisend.o $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lwinmm -lole32 -lavrt
 
 # rec は音声入力を WAV に録る。実機の音（S/PDIF 入力）と突き合わせるため。
 # 録りながら MIDI を実機へ流せるので、同じ譜面の実機とこちらを 1 回で並べられる
-$(BUILD)/rec$(EXE): $(BUILD)/src/smf.o $(BUILD)/src/rec.o $(BUILD)/src/compat/compat.o
+$(BUILD)/rec$(EXE): $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/rec.o $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lwinmm -lole32 -luuid
 
@@ -588,7 +598,7 @@ endif
 	@echo "入れた: $(VST3_INSTALL)/S-MU2000.vst3"
 
 # 工場が名乗るかどうかだけを確かめる小さな道具
-$(BUILD)/vst3probe$(EXE): $(BUILD)/vst3obj/src/vst3/probe.o $(BUILD)/vst3obj/src/vst3/probe_host_win.o                         $(BUILD)/vst3obj/src/vst3/iids.o                         $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/funknown.o                         $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/coreiids.o                         $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/conststringtable.o                         $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/ustring.o                         $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+$(BUILD)/vst3probe$(EXE): $(BUILD)/vst3obj/src/vst3/probe.o $(BUILD)/vst3obj/src/vst3/probe_host_win.o $(BUILD)/vst3obj/src/vst3/iids.o $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/funknown.o $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/coreiids.o $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/conststringtable.o $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/ustring.o $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lole32
 
@@ -618,7 +628,7 @@ $(BUILD)/clapobj/%.o: %.cpp
 clap: $(CLAP_BIN)
 
 # CLAP を DAW 無しで鳴らす小さなホスト。vst3probe と同じ MIDI を流して出音を比べる
-$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
@@ -816,7 +826,7 @@ $(BUILD)/vst3probe$(EXE): $(BUILD)/vst3obj/src/vst3/probe.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/coreiids.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/conststringtable.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/ustring.o \
-                          $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+                         $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -ldl
 
@@ -844,7 +854,7 @@ $(CLAP_BIN): $(OBJS) $(BUILD)/src/mu2000.o $(CLAP_OBJS) $(IMGUI_SDL_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -shared -o $@ $^ $(LDFLAGS) -lasound $(LINUX_GUI_LIBS) $(LINUX_SDL_LIBS)
 
-$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -ldl
 
@@ -1093,7 +1103,7 @@ install-clap: $(CLAP_BIN) $(CLAP_PANEL)
 # bundle). `make clap-probe` runs its automation and state checks without a
 # DAW; to hear it, give it a song:
 #   build/clapprobe build/S-MU2000.clap/Contents/MacOS/S-MU2000 song.mid out.wav
-$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+$(BUILD)/clapprobe$(EXE): $(BUILD)/clapobj/src/clap/probe.o $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
@@ -1111,7 +1121,7 @@ $(BUILD)/vst3probe$(EXE): $(BUILD)/vst3obj/src/vst3/probe.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/coreiids.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/conststringtable.o \
                           $(BUILD)/vst3obj/third_party/vst3/pluginterfaces/base/ustring.o \
-                          $(BUILD)/src/smf.o $(BUILD)/src/compat/compat.o
+                          $(BUILD)/src/smf.o $(UCHARDET_OBJS) $(BUILD)/src/compat/compat.o
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -framework CoreFoundation -framework Cocoa
 
