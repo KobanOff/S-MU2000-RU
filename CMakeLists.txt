@@ -59,6 +59,12 @@ if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 4)
   add_compile_options(-faligned-new=8)
 endif()
 
+# Собираем исходники библиотеки uchardet (автоопределение кодировок текста)
+file(GLOB UCHARDET_SRCS
+  "third_party/uchardet/src/*.cpp"
+  "third_party/uchardet/src/LangModels/*.cpp"
+)
+
 add_library(smu2000_core STATIC
   src/compat/compat.cpp
   src/sampling.cpp
@@ -85,8 +91,13 @@ add_library(smu2000_core STATIC
   src/mame/cpu/sh_sci.cpp
   src/mu2000.cpp
   src/smf.cpp
+  
+# Исходники uchardet
+${UCHARDET_SRCS}  
 )
-target_include_directories(smu2000_core PUBLIC src src/compat)
+
+target_include_directories(smu2000_core PUBLIC src src/compat third_party/uchardet/src)
+
 # -Wall and friends are GCC/Clang spellings; MSVC builds on the /W3 default
 # (the JITs emit raw machine code, so silence only the noise the Makefile also
 # silences where it can).
