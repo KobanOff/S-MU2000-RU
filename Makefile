@@ -149,7 +149,10 @@ ifdef MARCH
 CXXFLAGS += -march=$(MARCH)
 endif
 CXXFLAGS += -I src -I src/compat
-CXXFLAGS += -I third_party/uchardet/src
+
+# Подключаем заголовки uchardet и флаги статической сборки
+CXXFLAGS += -I third_party/uchardet/src -DUCHARDET_STATIC -DBUILDING_UCHARDET
+
 # ヘッダを直したときに .o を作り直させる
 CXXFLAGS += -MMD -MP
 
