@@ -1,0 +1,31 @@
+name: Setup uchardet
+on:
+  push:
+    branches: [test-uchardet]
+    paths: ['.github/workflows/setup-uchardet.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  vendor-uchardet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and vendor uchardet
+        run: |
+          PROTO="https://"
+          HOST="gitlab.freedesktop.org"
+          REPO="uchardet/uchardet.git"
+          git clone --depth 1 --branch v0.0.8 "${PROTO}${HOST}/${REPO}" /tmp/uchardet
+          mkdir -p third_party/uchardet/src
+          cp -r /tmp/uchardet/src/* third_party/uchardet/src/
+          cp /tmp/uchardet/COPYING third_party/uchardet/
+          rm -f third_party/uchardet/src/CMakeLists.txt
+          rm -rf third_party/uchardet/src/tools
+          rm -f .github/workflows/setup-uchardet.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "bot@example.com"
+          git add third_party/uchardet .github/workflows/setup-uchardet.yml
+          git commit -m "Vendor uchardet v0.0.8 in third_party/uchardet"
+          git push
