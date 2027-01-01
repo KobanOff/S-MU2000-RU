@@ -149,6 +149,7 @@ ifdef MARCH
 CXXFLAGS += -march=$(MARCH)
 endif
 CXXFLAGS += -I src -I src/compat
+CXXFLAGS += -I third_party/uchardet/src
 # ヘッダを直したときに .o を作り直させる
 CXXFLAGS += -MMD -MP
 
@@ -342,6 +343,8 @@ SRCS := \
 	src/mame/cpu/sh_mtu.cpp \
 	src/mame/cpu/sh_port.cpp \
 	src/mame/cpu/sh_sci.cpp
+
+SRCS += $(wildcard third_party/uchardet/src/*.cpp) $(wildcard third_party/uchardet/src/LangModels/*.cpp)
 
 OBJS := $(SRCS:%.cpp=$(BUILD)/%.o)
 
