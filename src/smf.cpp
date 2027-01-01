@@ -1014,7 +1014,9 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 			meta->lyrics.clear();
 			bool pending_new_line = false;
 			bool pending_clear = false;
-
+			const bool japanese = song_enc == text_encoding::shift_jis;
+			bool in_reading = false, in_tag = false;
+			
 			for (size_t idx = 0; idx < raw_items.size(); idx++) {
 				const auto &item = raw_items[idx];
 				const bool is_05 = item.new_line;
@@ -1040,6 +1042,23 @@ bool load_from_memory(const u8 *data, size_t size, std::vector<event> &out, std:
 				clean.reserve(decoded.size());
 				for (size_t i = 0; i < decoded.size(); i++) {
 					const char c = decoded[i];
+					if (japanese) {
+						if (c == '\r' || c == '\n') {
+							in_reading = in_tag = false;
+						} else if (in_reading || in_tag) {
+							if (c == (in_tag ? '}' : ']'))
+								in_reading = in_tag = false;
+							continue;
+						} else if (c == '[') {
+							in_reading = true;
+							continue;
+						} else if (c == '{' && i + 1 < decoded.size() &&
+						           (decoded[i + 1] == '#' || decoded[i + 1] == '@')) {
+							in_tag = true;
+							continue;
+						}
+					}
+					
 					if (c == '\\') {
 						pending_clear = true;
 						pending_new_line = true;
