@@ -596,9 +596,9 @@ void player::run(bridge &br)
 				m_state.store(int(state::chasing), std::memory_order_relaxed);
 				br.send(xg_on, sizeof(xg_on));
 				wait(0.300);   // Даём движку время перестроить эффекты.
-				br.begin_song();
-
 			}
+			while (ok && !quit() && m_jump.load() < 0 && !m_step.load() && !br.begin_song())
+				wait(0.005);
 		};
 		begin_song();
 		m_state.store(int(state::playing), std::memory_order_relaxed);
