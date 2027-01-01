@@ -98,6 +98,9 @@ ${UCHARDET_SRCS}
 
 target_include_directories(smu2000_core PUBLIC src src/compat third_party/uchardet/src)
 
+# Флаги статической сборки uchardet (чтобы функции не скрывались при линковке)
+target_compile_definitions(smu2000_core PUBLIC UCHARDET_STATIC BUILDING_UCHARDET)
+
 # -Wall and friends are GCC/Clang spellings; MSVC builds on the /W3 default
 # (the JITs emit raw machine code, so silence only the noise the Makefile also
 # silences where it can).
